@@ -325,6 +325,26 @@ runs them on `wie_midp` + `wie_mmpp`.
 
 ## Platform Runtime Gaps (empirical)
 
+- **Synchronised with upstream v0.2.35** (2026-11-29): RustJava 0.7.0 and its
+  macro-generated class prototypes, upstream's KTF class area and
+  class-offset object headers, the executor's task queues, MIDP
+  TextField/List/game layers, Nokia DirectGraphics and WIPI C text
+  components came in; the fork keeps its WIPI C database and graphics, its
+  LGT Java runtime, the LWC shell, four-digit PHONENUMBER (MIN follows the
+  configurable phone number) and SK-VM Korean input. Four upstream changes
+  were walked back for the titles here: the whole guest heap is mapped
+  again and threads keep 1 MB stacks (with only allocated pages mapped,
+  LGT 리듬페스티발, 라그나로크 바이올렛, KTF 생존일기 and 트랜스포머 read past
+  their allocations and faulted); SK-VM's mutable images start transparent
+  (`wie.midp.transparentImages`; 당골왕 composed its layers on white
+  blocks) while the other platforms follow MIDP's white, which also makes
+  LGT 학교가는길's opening notice visible; and a JAR that carries its own
+  com/skt/m or com/xce classes runs as MIDP (메이플스토리 전사편 J2ME 호환판
+  brings its own SK-VM shim, which platform-first class loading would
+  otherwise hide). Sweeps after the sync: KTF 321, LGT 79, SK-VM 90 and
+  ez-java 105 keep every status (LGT 게임빌2010프로야구 and SK-VM
+  택티컬퀘스트 improved); frame differences are the task order of the new
+  executor, and text positions are unchanged.
 - **The older KTF client images run** (2026-11-29): 텐가이, 영웅전설3 하얀마녀
   and 테일즈판타지 stopped at "Unsupported KTF client.bin format". Their
   `client.bin` is a relocatable module from an earlier generation of the
