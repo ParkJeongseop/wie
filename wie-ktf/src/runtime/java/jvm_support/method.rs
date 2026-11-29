@@ -30,7 +30,7 @@ use wie_jvm_support::native::{
 };
 use wie_util::{ByteWrite, Result, WieError, read_generic, write_generic};
 
-use crate::runtime::{SVC_CATEGORY_JAVA, java::JavaSvcFunctions, java::jvm_support::JavaClassDefinition, with_arm_context};
+use crate::runtime::{SVC_CATEGORY_JAVA, java::JavaSvcFunctions, java::jvm_support::JavaClassDefinition, java::module, with_arm_context};
 
 use super::{
     KtfJvmSupport, KtfJvmSupportContext, SUPPORT_CONTEXT_BASE, class_instance::JavaClassInstance, name::JavaFullName, value::JavaValueCodec,
@@ -169,7 +169,8 @@ impl JavaMethod {
             }
         }
 
-        let result: JavaMethodRunResult = if access_flags.contains(MethodAccessFlags::NATIVE) {
+        let module_call = module::enter_call(&mut core)?;
+        let result: Result<JavaMethodRunResult> = if access_flags.contains(MethodAccessFlags::NATIVE) {
             let arg_container = Allocator::alloc(&mut core, (raw_args.len() as u32) * 4)?;
             for (i, arg) in raw_args.iter().enumerate() {
                 write_generic(&mut core, arg_container + (i * 4) as u32, *arg)?;
@@ -180,15 +181,19 @@ impl JavaMethod {
 
             Allocator::free(&mut core, arg_container, (raw_args.len() as u32) * 4)?;
 
-            result?
+            result
         } else {
             let mut params = Vec::with_capacity(raw_args.len() + 1);
             params.push(0);
             params.extend(raw_args);
 
             tracing::trace!("Calling method: {:#x}", raw.fn_body);
-            run_with_unwind(&mut core, raw.fn_body, params).await?
+            run_with_unwind(&mut core, raw.fn_body, params).await
         };
+        if let Some(call) = module_call {
+            module::leave_call(&mut core, call)?;
+        }
+        let result = result?;
 
         if matches!(return_type, JavaType::Double | JavaType::Long) {
             Ok(codec.decode_wide(result.result, result.result_high, &return_type))
@@ -251,6 +256,10 @@ impl JavaMethod {
         // The return address is the guest code that made the throwing call.
         let (_, lr) = core.read_pc_lr()?;
         tracing::warn!("Java exception thrown: {exception:?} ({exception_class}{message}) from {lr:#x}");
+
+        if let Some(thread_cell) = module::module_thread_cell(core)? {
+            return module::catch(core, jvm, thread_cell, exception).await;
+        }
 
         let current_java_exception_handler = KtfJvmSupport::current_java_exception_handler(core)?;
 

@@ -91,8 +91,8 @@ impl KtfClassLoader {
             .unwrap();
         let data = JavaIoInputStream::read_until_end(jvm, &data_stream).await.unwrap();
 
-        // load binary. A client the loader cannot run (an older relocatable module) surfaces as a
-        // Java exception rather than a host panic, so the title fails cleanly.
+        // load binary. A client that cannot be loaded surfaces as a Java exception rather than a
+        // host panic, so the title fails cleanly.
         let native_functions = match load_native(
             &mut context.core,
             &mut context.system,

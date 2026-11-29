@@ -9,6 +9,7 @@ use wie_util::{ByteRead, Result, WieError};
 use crate::{
     adf::{KtfAdf, find_client_bin, parse_bss_size, validate_client_bin},
     emulator::IMAGE_BASE,
+    runtime::relocatable::RelocatableClient,
 };
 
 pub async fn dump_image(zip: &[u8]) -> Result<Vec<u8>> {
@@ -30,6 +31,13 @@ pub async fn dump_image(zip: &[u8]) -> Result<Vec<u8>> {
     let (client_bin_name, data) = find_client_bin(jar)?;
     validate_client_bin(&data)?;
     let bss_size = parse_bss_size(&client_bin_name)?;
+
+    // A relocatable module does not rebase itself: its image is the relocated file.
+    if let Some(module) = RelocatableClient::parse(&data) {
+        let mut image = module.relocate(&data, IMAGE_BASE)?;
+        image.resize(image.len() + bss_size as usize, 0);
+        return Ok(image);
+    }
 
     let mut core = ArmCore::new(wie_backend::Options {
         enable_gdbserver: false,

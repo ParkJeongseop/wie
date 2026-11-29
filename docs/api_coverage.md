@@ -325,6 +325,36 @@ runs them on `wie_midp` + `wie_mmpp`.
 
 ## Platform Runtime Gaps (empirical)
 
+- **The older KTF client images run** (2026-11-29): 텐가이, 영웅전설3 하얀마녀
+  and 테일즈판타지 stopped at "Unsupported KTF client.bin format". Their
+  `client.bin` is a relocatable module from an earlier generation of the
+  platform (`runtime::relocatable`), and it meets the platform differently from
+  the current images: its entry asks one function for an interface by name
+  (`MNInterface`, platform calls by slot: throw, new, arrays, class and member
+  lookup, class initialization, type checks), its code calls six routines
+  through a table in its own segment (invoke, monitor enter/exit, poll), it
+  reaches the running thread through `fp` and a cell in its header, and it keeps
+  exception handlers as a chain of `setjmp`-style frame records matched by
+  label against each method's exception table. Its classes are records of the
+  platform's own shape, except that a parent, an interface or a caught class is
+  a cell into the module's name table and instance field offsets restart at
+  zero in every class; String constants are objects of the image named by its
+  pointer table. `runtime::java::module` runs the entry, fills the routines,
+  interns the constants and links and registers every class when the module
+  loads (cells rewritten to class records, field offsets moved past the
+  parent's, a vtable built), and a call into the module gives it a handler chain
+  of its own and a platform stack below its own frames. 텐가이 plays (title,
+  menu, character select, stage one), 영웅전설3 reaches its main menu after the
+  opening, and 테일즈판타지 its story scenes; the other 318 KTF titles keep
+  their sweep status, their frame differences being the ones nondeterministic
+  titles show between any two sweeps. Two things on the way: a
+  `static final String` of 텐가이 starts with a value its compiler left that is
+  no object (the compiled code uses the constant itself), so it starts null; and
+  the KTF Java dispatch wrote the return address over the next instruction a
+  method's proxy had chosen, which made a handler found for a host method's
+  exception unreachable — the proxy's choice now stands (unchanged for every
+  other client, which unwinds by error). `com.ktf.kfc.GProgressBar` keeps the
+  `setMaximum` / `setValue` 테일즈판타지 gives it.
 - **An SK-VM Canvas is sixteen rows shorter than the display** (2026-11-28):
   2006독일축구 painted its menus on an uncleared white screen and nothing lined
   up. Its canvas takes `getHeight() + 16` for the height of the display, and so

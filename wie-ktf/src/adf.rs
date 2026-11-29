@@ -10,6 +10,8 @@ use encoding_rs::EUC_KR;
 use wie_backend::extract_zip;
 use wie_util::{Result, WieError};
 
+use crate::runtime::relocatable::RelocatableClient;
+
 pub struct KtfAdf {
     pub name: String,
     pub aid: String,
@@ -88,8 +90,9 @@ pub fn parse_bss_size(filename: &str) -> Result<u32> {
 }
 
 pub fn validate_client_bin(data: &[u8]) -> Result<()> {
-    // The supported image starts with a Thumb branch followed by the KTF format header.
-    if !data.starts_with(&[0x04, 0xe0, 0xc0, 0x46, 0x24, 0x02, 0x04, 0x20, 0x01, 0x00, 0x02, 0x00]) {
+    // The current image starts with a Thumb branch followed by the KTF format header; the older one
+    // is a relocatable module.
+    if !data.starts_with(&[0x04, 0xe0, 0xc0, 0x46, 0x24, 0x02, 0x04, 0x20, 0x01, 0x00, 0x02, 0x00]) && RelocatableClient::parse(data).is_none() {
         return Err(WieError::FatalError("Unsupported KTF client.bin format".into()));
     }
     Ok(())

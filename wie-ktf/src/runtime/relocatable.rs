@@ -19,7 +19,7 @@
 //! seg[1]     zero
 //! seg[2]     the end of the writable tail
 //! seg[3..4]  the read-only data
-//! seg[5]     a thunk
+//! seg[5]     the routine table the platform fills
 //! seg[6]     the static base, where the module's own pointer table starts
 //! seg[7]     the end of the bytes the file carries
 //! seg[8]     0x13580001                     a marker
@@ -34,8 +34,8 @@
 //! file — are enough to tell this format from a normal image (whose first bytes, read this way,
 //! give a relocation count far larger than the file).
 //!
-//! This module only recognises and relocates the image; linking the classes it publishes and
-//! running its entry under the platform is the loader's job.
+//! This module only recognises and relocates the image; running its entry and linking the classes
+//! it publishes is `java::module`'s.
 
 use alloc::vec::Vec;
 
@@ -141,9 +141,9 @@ impl RelocatableClient {
         Ok(image)
     }
 
-    /// The module entry, read out of a relocated image (Thumb, so the address is odd).
-    pub fn entry_address(&self, image: &[u8]) -> u32 {
-        read_u32(image, self.segment_start + ENTRY_OFFSET).unwrap_or(0)
+    /// Where the segment, and so its header, lands for a load at `base`.
+    pub fn segment_address(&self, base: u32) -> u32 {
+        base + self.segment_start as u32
     }
 }
 
@@ -209,6 +209,6 @@ mod tests {
         assert_eq!(word(0x24), 0x51 + addend, "entry rebased by relocation 1");
         assert_eq!(word(0x30), 0x200 + addend, "pointer-table word rebased");
         assert_eq!(word(0x20), MARKER, "marker untouched");
-        assert_eq!(client.entry_address(&image), 0x51 + addend);
+        assert_eq!(client.segment_address(base), addend);
     }
 }

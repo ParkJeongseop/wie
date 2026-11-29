@@ -52,15 +52,20 @@ pub struct KtfJvmThreadContext {
     /// Nonzero once a native method body has stored its answer in `native_result`.
     native_result_type: u32,
     native_result: [u32; 2],
+    /// Words only the older relocatable modules use; they read the whole block differently
+    /// (`module::ModuleThreadContext`).
+    module: [u32; 3],
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct KtfJvmSupportContext {
-    ptr_vtables_base: u32,
-    ptr_current_jvm_thread_context: u32,
+    pub ptr_vtables_base: u32,
+    pub ptr_current_jvm_thread_context: u32,
     /// Nonzero once native root tables are ready and callback-local references can be released.
     pub ptr_visit_gc_root: u32,
+    /// Where an older relocatable module looks for the running thread's context; zero for every other client.
+    pub ptr_module_thread_cell: u32,
 }
 
 pub const SUPPORT_CONTEXT_BASE: u32 = 0x7fff0000;
@@ -150,9 +155,8 @@ impl KtfJvmSupport {
 
         jvm.register_class(Box::new(class_loader_class), None).await.unwrap();
 
-        // The class loader runs the client's native initialization in its constructor; a client the
-        // loader cannot run (an older relocatable module) throws, which surfaces here as an error
-        // rather than a host panic.
+        // The class loader runs the client's native initialization in its constructor; a client it
+        // cannot load throws, which surfaces here as an error rather than a host panic.
         let class_loader = match jvm
             .new_class(
                 "net/wie/KtfClassLoader",
@@ -260,11 +264,16 @@ impl KtfJvmSupport {
     }
 
     pub fn set_current_thread_context(core: &mut ArmCore, ptr_thread_context: u32) -> Result<()> {
-        write_generic(
-            core,
-            SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_current_jvm_thread_context) as u32,
-            ptr_thread_context,
-        )
+        let mut context_data: KtfJvmSupportContext = read_generic(core, SUPPORT_CONTEXT_BASE)?;
+        context_data.ptr_current_jvm_thread_context = ptr_thread_context;
+        write_generic(core, SUPPORT_CONTEXT_BASE, context_data)?;
+
+        // An older module reads the running thread through a cell of its own.
+        if context_data.ptr_module_thread_cell != 0 {
+            write_generic(core, context_data.ptr_module_thread_cell, ptr_thread_context)?;
+        }
+
+        Ok(())
     }
 
     pub fn current_thread_context(core: &ArmCore) -> Result<u32> {

@@ -84,6 +84,61 @@ impl From<JavaSvcId> for u32 {
     }
 }
 
+/// What an older relocatable module asks of the platform. The first group is its interface table,
+/// each id the slot's index; the rest are the routines the platform writes into the module itself.
+#[derive(Copy, Clone)]
+#[repr(u32)]
+pub enum ModuleSvcId {
+    Throw = 8,
+    ThrowObject = 9,
+    New = 14,
+    ArrayNew = 15,
+    ClassLoad = 16,
+    ClassOf = 17,
+    CheckType = 18,
+    FindField = 21,
+    InitializeClass = 24,
+    FindMethod = 25,
+    ArrayClassOf = 27,
+    PrimitiveArrayNew = 28,
+    MultiArrayNew = 29,
+    GetInterface = 0x100,
+    MonitorEnter = 0x101,
+    MonitorExit = 0x102,
+}
+
+impl TryFrom<SvcId> for ModuleSvcId {
+    type Error = wie_util::WieError;
+
+    fn try_from(value: SvcId) -> Result<Self, Self::Error> {
+        Ok(match value.0 {
+            8 => Self::Throw,
+            9 => Self::ThrowObject,
+            14 => Self::New,
+            15 => Self::ArrayNew,
+            16 => Self::ClassLoad,
+            17 => Self::ClassOf,
+            18 => Self::CheckType,
+            21 => Self::FindField,
+            24 => Self::InitializeClass,
+            25 => Self::FindMethod,
+            27 => Self::ArrayClassOf,
+            28 => Self::PrimitiveArrayNew,
+            29 => Self::MultiArrayNew,
+            0x100 => Self::GetInterface,
+            0x101 => Self::MonitorEnter,
+            0x102 => Self::MonitorExit,
+            _ => return Err(wie_util::WieError::FatalError(alloc::format!("Unknown KTF module SVC id {:#x}", value.0))),
+        })
+    }
+}
+
+impl From<ModuleSvcId> for u32 {
+    fn from(value: ModuleSvcId) -> Self {
+        value as u32
+    }
+}
+
 #[derive(Copy, Clone)]
 #[repr(u16)]
 pub enum WIPICKernelMethodId {
