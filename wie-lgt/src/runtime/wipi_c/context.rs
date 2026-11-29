@@ -55,8 +55,20 @@ impl WIPICContext for LgtWIPICContext {
         Ok(WIPICIndirectPtr(address + size_of::<WIPICWord>() as WIPICWord))
     }
 
+    // A title may free a handle it was not given (라그나로크 바이올렛 does on its second launch, with
+    // its save present); that is ignored rather than fatal, as KTF's free does.
     fn free(&mut self, memory: WIPICIndirectPtr) -> Result<()> {
-        let base_address = memory.0 - size_of::<WIPICWord>() as WIPICWord;
+        let base_address = memory.0.wrapping_sub(size_of::<WIPICWord>() as WIPICWord);
+
+        let size: Result<WIPICWord> = read_generic(&self.core, base_address);
+        let live = match size {
+            Ok(size) => Allocator::is_allocated(&self.core, base_address, size.wrapping_add(size_of::<WIPICWord>() as WIPICWord)).unwrap_or(false),
+            Err(_) => false,
+        };
+        if !live {
+            tracing::warn!("Ignoring free of {:#x}, which is not a live allocation", memory.0);
+            return Ok(());
+        }
 
         let size: WIPICWord = read_generic(&self.core, base_address)?;
         Allocator::free(&mut self.core, base_address, size + size_of::<WIPICWord>() as WIPICWord)

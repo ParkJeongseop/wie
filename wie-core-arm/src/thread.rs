@@ -2,7 +2,8 @@ use wie_util::Result;
 
 use crate::{Allocator, ArmCore, context::ArmCoreContext};
 
-const STACK_SIZE: u32 = 0x10000; // 64 KB
+// Compiled titles recurse deeply and nest platform calls; every title here was checked with 1 MB stacks.
+const STACK_SIZE: u32 = 0x100000; // 1 MB
 
 pub struct ThreadState {
     core: ArmCore,

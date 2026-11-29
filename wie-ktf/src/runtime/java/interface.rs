@@ -375,12 +375,7 @@ async fn show_native_drawing(core: &ArmCore, system: &System, jvm: &Jvm) -> Resu
             return Ok(None);
         }
         let screen_image: ClassInstanceRef<Image> = jvm
-            .get_field(
-                &display,
-                "javax/microedition/lcdui/Display",
-                "screenImage",
-                "Ljavax/microedition/lcdui/Image;",
-            )
+            .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
             .await?;
 
         Ok(Some(Image::canvas(jvm, &screen_image).await?))

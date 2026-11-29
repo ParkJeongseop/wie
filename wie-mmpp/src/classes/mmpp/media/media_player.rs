@@ -2,13 +2,13 @@ use alloc::{format, vec};
 
 use jvm::{
     Array, ClassInstanceRef, Jvm, Result as JvmResult,
-    runtime::{JavaIoInputStream, JavaLangClassLoader, JavaLangString},
+    runtime::{JavaIoInputStream, JavaLangString},
 };
 use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
 use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
 use rustjava_runtime::classes::java::lang::String;
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::{JvmSupport, WieJavaClassProto, WieJvmContext};
 
 // class mmpp.media.MediaPlayer
 //
@@ -84,8 +84,8 @@ impl MediaPlayer {
         tracing::debug!("mmpp.media.MediaPlayer::setMediaLocation({this:?}, {location:?})");
 
         let location = JavaLangString::to_rust_string(jvm, &location).await?;
-        let class_loader = JavaLangClassLoader::get_system_class_loader(jvm).await?;
-        let Some(stream) = JavaLangClassLoader::get_resource_as_stream(jvm, &class_loader, &location).await? else {
+        // A location names a resource of the jar, absolute from its root ("/bgm0.mmf").
+        let Some(stream) = JvmSupport::open_resource(jvm, &location).await? else {
             return Err(jvm.exception("java/io/IOException", &format!("Media not found: {location}")).await);
         };
         let data = JavaIoInputStream::read_until_end(jvm, &stream).await?;

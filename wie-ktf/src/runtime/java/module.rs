@@ -649,7 +649,13 @@ async fn primitive_array_new(core: &mut ArmCore, jvm: &mut Jvm, kind: u32, lengt
         _ => return Err(WieError::FatalError(format!("Unknown module array type {kind:#x}"))),
     };
 
-    java_array_new(core, jvm, element as u32, length).await
+    let array_name = format!("[{}", element as char);
+    let ptr_array_class = match jvm.resolve_class(&array_name).await {
+        Ok(class) => KtfJvmSupport::class_definition_raw(&*class.definition)?,
+        Err(x) => return Err(JvmSupport::to_wie_err(jvm, x).await),
+    };
+
+    java_array_new(core, jvm, ptr_array_class, length).await
 }
 
 /// `multianewarray`: the lengths are on the module's stack, outermost first.

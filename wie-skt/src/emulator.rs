@@ -152,15 +152,21 @@ impl SktEmulator {
     }
 
     pub fn loadable_jar(jar: &[u8]) -> bool {
-        // A plain JAR is an SKVM app when its class constant pools reference SKVM-only packages.
+        // A plain JAR is an SKVM app when its class constant pools reference SKVM-only packages, unless
+        // it carries those packages itself: a MIDP port that brings its own copy of the SKVM classes
+        // (메이플스토리 전사편 J2ME 호환판) needs them over the platform's, which a handset's loader
+        // would never let it replace.
         jar.starts_with(b"\x20\x00\x00\x00\x00\x00\x00\x00")
             || extract_zip(jar).is_ok_and(|files| {
-                files.iter().any(|(filename, data)| {
-                    filename.ends_with(".class")
-                        && [b"com/skt/m/".as_slice(), b"com/xce/"]
-                            .iter()
-                            .any(|package| data.windows(package.len()).any(|x| x == *package))
-                })
+                !files
+                    .keys()
+                    .any(|filename| filename.starts_with("com/skt/m/") || filename.starts_with("com/xce/"))
+                    && files.iter().any(|(filename, data)| {
+                        filename.ends_with(".class")
+                            && [b"com/skt/m/".as_slice(), b"com/xce/"]
+                                .iter()
+                                .any(|package| data.windows(package.len()).any(|x| x == *package))
+                    })
             })
     }
 
@@ -215,6 +221,8 @@ impl SktEmulator {
             ("com.xce.wipi.version", ""),
             // a Canvas is sixteen rows shorter than the display it draws on: most titles lay out against getHeight() + 16
             ("wie.midp.softkeyBand", "16"),
+            // a new mutable image starts transparent; titles draw layers built in one over the screen
+            ("wie.midp.transparentImages", "true"),
             // SK-VM resolves a relative Class resource name from the JAR root, whatever the receiver class.
             ("rustjava.class.resource.mode", "root"),
         ];

@@ -20,8 +20,11 @@ pub struct Allocator;
 
 impl Allocator {
     pub fn init(core: &mut ArmCore) -> Result<()> {
-        // The allocators commit heap pages as allocations reach them; mapping the whole heap up front
-        // would make every app pay for all of HEAP_SIZE in host memory.
+        // The whole heap is memory, as on a handset: titles read past what they allocated (stale
+        // pointers, the end of a buffer they overran) and saw zeros, and with only allocated pages
+        // mapped LGT 리듬페스티발 and 라그나로크 바이올렛 faulted in MC_grpCreateImage.
+        core.map(HEAP_BASE, HEAP_SIZE)?;
+
         ListAllocator::init(core, HEAP_BASE, HEAP_SIZE / 2)?;
         BucketAllocator::init(core, HEAP_BASE + HEAP_SIZE / 2, HEAP_SIZE / 2)?;
 
@@ -81,9 +84,10 @@ mod tests {
     fn allocation_status_tracks_bucket_and_list_allocations() -> Result<()> {
         let mut core = ArmCore::new(wie_backend::Options::default())?;
         Allocator::init(&mut core)?;
-        assert!(
-            read_generic::<u32, _>(&core, HEAP_BASE + HEAP_SIZE / 4).is_err(),
-            "untouched heap stays uncommitted"
+        assert_eq!(
+            read_generic::<u32, _>(&core, HEAP_BASE + HEAP_SIZE / 4)?,
+            0,
+            "untouched heap reads as zeros"
         );
 
         let bucket = Allocator::alloc(&mut core, 12)?;

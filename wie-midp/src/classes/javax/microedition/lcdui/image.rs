@@ -81,11 +81,20 @@ impl Image {
 
         let bytes_per_pixel = 4;
 
+        // A new mutable image is white, as MIDP describes, unless the platform's handsets started it
+        // transparent (`wie.midp.transparentImages`): SK-VM titles build sprites and layers in one and
+        // draw it over what is on screen, and 당골왕's clouds, title art and course came out as white
+        // blocks over the sky when it started white.
+        let key = JavaLangString::from_rust_string(jvm, "wie.midp.transparentImages").await?;
+        let transparent: ClassInstanceRef<String> = jvm
+            .invoke_static("java/lang/System", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", (key,))
+            .await?;
+        let fill = if transparent.is_null() { 255 } else { 0 };
         let mut image = Self::create_image_instance(
             jvm,
             width as _,
             height as _,
-            &vec![255; (width * height * bytes_per_pixel) as usize],
+            &vec![fill; (width * height * bytes_per_pixel) as usize],
             bytes_per_pixel as _,
         )
         .await?;

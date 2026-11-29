@@ -6,7 +6,7 @@ use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
 use wie_jvm_support::{JvmSupport, WieJvmContext};
-use wie_midp::classes::javax::microedition::lcdui::{Font, Graphics, Image};
+use wie_midp::classes::javax::microedition::lcdui::{Canvas, Font, Graphics, Image};
 
 use super::MIDPRes;
 
@@ -158,6 +158,15 @@ impl Toolkit {
     async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.Toolkit::<init>({this:?})");
         jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await
+    }
+
+    // 메이플스토리 전사편 (J2ME 호환판) binds its game canvas here before showing it; nothing
+    // documents what the toolkit does with it.
+    #[method(public, static)]
+    async fn bind(_jvm: &Jvm, _context: &mut WieJvmContext, canvas: ClassInstanceRef<Canvas>) -> JvmResult<()> {
+        tracing::warn!("stub com.xce.lcdui.Toolkit::bind({canvas:?})");
+
+        Ok(())
     }
 
     #[method(public, static)]
