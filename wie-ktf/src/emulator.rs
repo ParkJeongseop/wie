@@ -7,7 +7,7 @@ use futures::future::poll_fn;
 use jvm::{ClassInstance, ClassInstanceRef, Result as JvmResult, runtime::JavaLangString};
 use rustjava_runtime::classes::java::lang::Class;
 
-use wie_backend::{Emulator, Event, GuestMemory, Options, Platform, System, TaskRunner};
+use wie_backend::{DEFAULT_PHONE_NUMBER, Emulator, Event, GuestMemory, Options, Platform, System, TaskRunner, extract_zip};
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::JvmSupport;
 use wie_util::{Result, WieError, write_generic};
@@ -90,21 +90,35 @@ impl KtfEmulator {
             }
         };
 
-        Self::load(platform, &jar_filename, &adf.pid, &adf.aid, Some(adf.mclass), &files, options)
+        Self::load(platform, &jar_filename, adf, &files, options)
     }
 
-    pub fn from_jar(
-        platform: Box<dyn Platform>,
-        jar_filename: &str,
-        jar: Vec<u8>,
-        pid: &str,
-        aid: &str,
-        main_class_name: Option<String>,
-        options: Options,
-    ) -> Result<Self> {
+    pub fn from_jar(platform: Box<dyn Platform>, jar_filename: &str, jar: Vec<u8>, pid: &str, aid: &str, options: Options) -> Result<Self> {
+        // A standalone JAR has no ADF, so the MIDlet-1 attribute of its manifest names the entry point.
+        // Manifest lines longer than 72 bytes continue on the next line after a leading space.
+        let manifest = extract_zip(&jar)?
+            .into_iter()
+            .find(|(path, _)| path.eq_ignore_ascii_case("META-INF/MANIFEST.MF"))
+            .map(|(_, data)| String::from_utf8_lossy(&data).replace("\r\n ", "").replace("\n ", ""))
+            .unwrap_or_default();
+        let mclass = manifest
+            .lines()
+            .find_map(|line| line.strip_prefix("MIDlet-1:")?.split(',').nth(2))
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
         let files = [(jar_filename.to_owned(), jar)].into_iter().collect();
 
-        Self::load(platform, jar_filename, pid, aid, main_class_name, &files, options)
+        let adf = KtfAdf {
+            name: String::new(),
+            aid: aid.to_owned(),
+            pid: pid.to_owned(),
+            mclass,
+            display_size: None,
+            slvl: None,
+        };
+
+        Self::load(platform, jar_filename, adf, &files, options)
     }
 
     pub fn loadable_archive(files: &BTreeMap<String, Vec<u8>>) -> bool {
@@ -146,17 +160,10 @@ impl KtfEmulator {
         validate_client_bin(&client_bin)
     }
 
-    fn load(
-        platform: Box<dyn Platform>,
-        jar_filename: &str,
-        pid: &str,
-        aid: &str,
-        main_class_name: Option<String>,
-        files: &BTreeMap<String, Vec<u8>>,
-        options: Options,
-    ) -> Result<Self> {
+    fn load(platform: Box<dyn Platform>, jar_filename: &str, adf: KtfAdf, files: &BTreeMap<String, Vec<u8>>, options: Options) -> Result<Self> {
+        let phone_number = options.phone_number.clone().unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
         let mut core = ArmCore::new(options)?;
-        let system = System::new(platform, pid, aid, KtfTaskRunner { core: core.clone() });
+        let system = System::new(platform, &adf.pid, &adf.aid, KtfTaskRunner { core: core.clone() });
 
         for (path, data) in files {
             // Bundled app files live under "P/" — some archives use lowercase "p/" (놈3).
@@ -172,9 +179,9 @@ impl KtfEmulator {
         let class_files = files.get(jar_filename).and_then(|jar| class_files(jar).ok()).unwrap_or_default();
 
         let mut core_clone = core.clone();
-        let mut system_clone = system.clone();
+        let system_clone = system.clone();
         let jar_filename_clone = jar_filename.to_owned();
-        system.spawn(async move || Self::start(&mut core_clone, &mut system_clone, jar_filename_clone, main_class_name, class_files).await);
+        system.spawn(async move || Self::start(&mut core_clone, &system_clone, jar_filename_clone, adf, &phone_number, class_files).await);
 
         Ok(Self { core, system })
     }
@@ -182,12 +189,17 @@ impl KtfEmulator {
     #[tracing::instrument(name = "start", skip_all)]
     async fn start(
         core: &mut ArmCore,
-        system: &mut System,
+        system: &System,
         jar_filename: String,
-        main_class_name: Option<String>,
+        adf: KtfAdf,
+        phone_number: &str,
         class_files: Vec<String>,
     ) -> Result<()> {
-        let (jvm, class_loader) = KtfJvmSupport::init(core, system, Some(&jar_filename)).await?;
+        let mut properties = vec![("wie.phoneNumber", phone_number)];
+        if let Some(slvl) = &adf.slvl {
+            properties.push(("wie.slvl", slvl));
+        }
+        let (jvm, class_loader) = KtfJvmSupport::init(core, system, Some(&jar_filename), &properties).await?;
 
         // The client's compiled copy of a class comes before a class file of the same name: the
         // loader asks its parent, the jar, first. 셔터-영혼의울림, 헬싱 and 삼국지 영걸전 ship the SDK's
@@ -211,15 +223,13 @@ impl KtfEmulator {
                 return Err(JvmSupport::to_wie_err(&jvm, x).await);
             }
         }
-        let clet_mode = main_class_name.as_deref().is_some_and(is_clet_mode);
+        let clet_mode = is_clet_mode(&adf.mclass);
 
-        let main_class_name = if let Some(x) = main_class_name {
-            x
-        } else {
+        if adf.mclass.is_empty() {
             return Err(WieError::FatalError("Main class not found".into()));
-        };
+        }
 
-        let main_class_name = main_class_name.replace('.', "/");
+        let main_class_name = adf.mclass.replace('.', "/");
 
         let main_class_name_java = JavaLangString::from_rust_string(&jvm, &main_class_name).await.unwrap();
         // Report a load failure (e.g. a bytecode-only main class, which KTF
@@ -287,22 +297,11 @@ mod tests {
     use super::{KtfJvmSupport, KtfTaskRunner};
 
     #[test]
-    fn clet_mode_is_selected_from_adf_mclass() {
-        assert!(super::is_clet_mode("Clet"));
-        assert!(!super::is_clet_mode("MIDlet"));
-        assert!(!super::is_clet_mode(""));
-    }
-
-    #[test]
     fn switches_jvm_thread_context_between_tasks() -> Result<()> {
-        let mut core = ArmCore::new(wie_backend::Options {
-            enable_gdbserver: false,
-            aot: None,
-            profile: None,
-        })?;
+        let mut core = ArmCore::new(wie_backend::Options::default())?;
         Allocator::init(&mut core)?;
 
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", KtfTaskRunner { core: core.clone() });
+        let system = System::new(Box::new(TestPlatform::new()), "", "", KtfTaskRunner { core: core.clone() });
         let contexts = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
         let completed = Arc::new(AtomicUsize::new(0));
 

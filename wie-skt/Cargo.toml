@@ -21,3 +21,6 @@ wie-util = { workspace = true }
 wie-wipi-java = { workspace = true }
 
 jvm = { workspace = true }
+
+[dev-dependencies]
+zip = { workspace = true }

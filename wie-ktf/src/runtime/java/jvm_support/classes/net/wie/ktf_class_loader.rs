@@ -1,13 +1,15 @@
-use alloc::{boxed::Box, vec};
+use alloc::boxed::Box;
 
 use bytemuck::cast_slice;
 use jvm::{
     ClassInstanceRef, Jvm, Result as JvmResult,
     runtime::{JavaIoInputStream, JavaLangString},
 };
-use jvm_class_proto::{JavaClassProto, JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
-use rustjava_runtime::classes::java::lang::{Class, ClassLoader, String};
+use jvm_class_proto::{java_class, java_methods};
+use rustjava_runtime::classes::java::{
+    io::InputStream,
+    lang::{Class, ClassLoader, String},
+};
 use wipi_types::ktf::ExeInterfaceFunctions;
 
 use wie_backend::System;
@@ -22,50 +24,25 @@ pub struct ClassLoaderContext {
     pub system: System,
 }
 
-type ClassLoaderProto = JavaClassProto<ClassLoaderContext>;
-
 // class net.wie.KtfClassLoader
-pub struct KtfClassLoader;
+#[java_class(name = "net/wie/KtfClassLoader", extends = "java/lang/ClassLoader", public)]
+pub struct KtfClassLoader {
+    #[field(private)]
+    nativeFunctions: i32,
+    #[field(private, static)]
+    instance: ClassInstanceRef<Self>,
+}
 
+#[java_methods]
 impl KtfClassLoader {
-    pub fn as_proto() -> ClassLoaderProto {
-        ClassLoaderProto {
-            name: "net/wie/KtfClassLoader",
-            parent_class: Some("java/lang/ClassLoader"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new(
-                    "<init>",
-                    "(Ljava/lang/ClassLoader;Ljava/lang/String;II)V",
-                    Self::init,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new(
-                    "findClass",
-                    "(Ljava/lang/String;)Ljava/lang/Class;",
-                    Self::find_class,
-                    MethodAccessFlags::PROTECTED,
-                ),
-            ],
-            fields: vec![
-                JavaFieldProto::new("nativeFunctions", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new(
-                    "instance",
-                    "Lnet/wie/KtfClassLoader;",
-                    FieldAccessFlags::PRIVATE | FieldAccessFlags::STATIC,
-                ),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(constructor, public)]
     async fn init(
         jvm: &Jvm,
         context: &mut ClassLoaderContext,
         mut this: ClassInstanceRef<Self>,
         parent: ClassInstanceRef<ClassLoader>,
         binary_name: ClassInstanceRef<String>,
-        ptr_jvm_context: i32,
+        ptr_class_base: i32,
         ptr_current_jvm_thread_context: i32,
     ) -> JvmResult<()> {
         tracing::debug!("net.wie.KtfClassLoader::<init>({this:?}, {parent:?}, {binary_name:?})");
@@ -79,7 +56,7 @@ impl KtfClassLoader {
 
         // load client.bin
         let name_rust = JavaLangString::to_rust_string(jvm, &binary_name).await.unwrap();
-        let data_stream = jvm
+        let data_stream: ClassInstanceRef<InputStream> = jvm
             .invoke_virtual(
                 &this,
                 "net/wie/KtfClassLoader",
@@ -95,11 +72,11 @@ impl KtfClassLoader {
         // host panic, so the title fails cleanly.
         let native_functions = match load_native(
             &mut context.core,
-            &mut context.system,
+            &context.system,
             jvm,
             &name_rust,
             cast_slice(&data),
-            ptr_jvm_context as _,
+            ptr_class_base as _,
             ptr_current_jvm_thread_context as _,
         )
         .await
@@ -114,6 +91,55 @@ impl KtfClassLoader {
         Ok(())
     }
 
+    #[method(public)]
+    async fn load_class(
+        jvm: &Jvm,
+        _: &mut ClassLoaderContext,
+        this: ClassInstanceRef<Self>,
+        name: ClassInstanceRef<String>,
+    ) -> JvmResult<ClassInstanceRef<Class>> {
+        tracing::debug!("net.wie.KtfClassLoader::loadClass({this:?}, {name:?})");
+
+        let class: ClassInstanceRef<Class> = jvm
+            .invoke_virtual(
+                &this,
+                "net/wie/KtfClassLoader",
+                "findLoadedClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                (name.clone(),),
+            )
+            .await?;
+        if !class.is_null() {
+            return Ok(class);
+        }
+
+        // The JVM runtime creates arrays; native definitions take precedence over JAR bytecode.
+        if !JavaLangString::to_rust_string(jvm, &name).await?.starts_with('[') {
+            let class: ClassInstanceRef<Class> = jvm
+                .invoke_virtual(
+                    &this,
+                    "net/wie/KtfClassLoader",
+                    "findClass",
+                    "(Ljava/lang/String;)Ljava/lang/Class;",
+                    (name.clone(),),
+                )
+                .await?;
+            if !class.is_null() {
+                return Ok(class);
+            }
+        }
+
+        jvm.invoke_special(
+            &this,
+            "java/lang/ClassLoader",
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            (name,),
+        )
+        .await
+    }
+
+    #[method(protected)]
     async fn find_class(
         jvm: &Jvm,
         context: &mut ClassLoaderContext,

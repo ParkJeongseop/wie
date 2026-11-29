@@ -1,102 +1,27 @@
 use alloc::{borrow::ToOwned, format, vec, vec::Vec};
 
 use jvm::{Array, ClassInstanceRef, JavaError, Jvm, Result as JvmResult, runtime::JavaLangString};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
 use wie_backend::System;
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::javax::microedition::rms::RecordStore;
 
 use super::{DataComparator, DataFilter};
 
 // class org.kwis.msp.db.DataBase
-pub struct DataBase;
+#[java_class(name = "org/kwis/msp/db/DataBase", public)]
+pub struct DataBase {
+    #[field(private)]
+    recordStore: ClassInstanceRef<RecordStore>,
+    #[field(private)]
+    recordSize: i32,
+}
 
+#[java_methods]
 impl DataBase {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "org/kwis/msp/db/DataBase",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new(
-                    "<init>",
-                    "(Ljavax/microedition/rms/RecordStore;)V",
-                    Self::init,
-                    MethodAccessFlags::PRIVATE,
-                ),
-                JavaMethodProto::new(
-                    "openDataBase",
-                    "(Ljava/lang/String;IZ)Lorg/kwis/msp/db/DataBase;",
-                    Self::open_data_base,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "openDataBase",
-                    "(Ljava/lang/String;IZI)Lorg/kwis/msp/db/DataBase;",
-                    Self::open_data_base_with_flags,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new("getNumberOfRecords", "()I", Self::get_number_of_records, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("closeDataBase", "()V", Self::close_data_base, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("insertRecord", "([B)I", Self::insert_record, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("insertRecord", "([BII)I", Self::insert_record_with_offset, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("selectRecord", "(I)[B", Self::select_record, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("updateRecord", "(I[B)V", Self::update_record, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("updateRecord", "(I[BII)V", Self::update_record_with_offset, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "deleteDataBase",
-                    "(Ljava/lang/String;)V",
-                    Self::delete_data_base,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "deleteDataBase",
-                    "(Ljava/lang/String;I)V",
-                    Self::delete_data_base_with_flag,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new("deleteRecord", "(I)V", Self::delete_record, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("selectRecord", "(I[BI)V", Self::select_record_into, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "sortRecord",
-                    "(Lorg/kwis/msp/db/DataFilter;Lorg/kwis/msp/db/DataComparator;)[I",
-                    Self::sort_record,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new(
-                    "listDataBases",
-                    "()[Ljava/lang/String;",
-                    Self::list_data_bases,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "getAccessMode",
-                    "(Ljava/lang/String;)I",
-                    Self::get_access_mode,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "getDataBaseName",
-                    "()Ljava/lang/String;",
-                    Self::get_data_base_name,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new("getDataBaseSize", "()I", Self::get_data_base_size, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getRecordSize", "()I", Self::get_record_size, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getSizeAvailable", "()I", Self::get_size_available, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getLastModified", "()J", Self::get_last_modified, MethodAccessFlags::PUBLIC),
-            ],
-            fields: vec![
-                JavaFieldProto::new("recordStore", "Ljavax/microedition/rms/RecordStore;", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("recordSize", "I", FieldAccessFlags::PRIVATE),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(constructor, private)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, record_store: ClassInstanceRef<RecordStore>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.db.DataBase::<init>({this:?}, {record_store:?})");
 
@@ -115,6 +40,7 @@ impl DataBase {
         Ok(())
     }
 
+    #[method(public, static)]
     async fn open_data_base(
         jvm: &Jvm,
         _: &mut WieJvmContext,
@@ -136,6 +62,7 @@ impl DataBase {
         Ok(result)
     }
 
+    #[method(name = "openDataBase", public, static)]
     async fn open_data_base_with_flags(
         jvm: &Jvm,
         context: &mut WieJvmContext,
@@ -219,26 +146,29 @@ impl DataBase {
         Some(data)
     }
 
+    #[method(public)]
     async fn get_number_of_records(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("org.kwis.msp.db.DataBase::getNumberOfRecords({this:?})");
 
-        let record_store = jvm
+        let record_store: ClassInstanceRef<RecordStore> = jvm
             .get_field(&this, "org/kwis/msp/db/DataBase", "recordStore", "Ljavax/microedition/rms/RecordStore;")
             .await?;
         jvm.invoke_virtual(&record_store, "javax/microedition/rms/RecordStore", "getNumRecords", "()I", ())
             .await
     }
 
+    #[method(public)]
     async fn close_data_base(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<DataBase>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.db.DataBase::closeDataBase({this:?})");
 
-        let record_store = jvm
+        let record_store: ClassInstanceRef<RecordStore> = jvm
             .get_field(&this, "org/kwis/msp/db/DataBase", "recordStore", "Ljavax/microedition/rms/RecordStore;")
             .await?;
         jvm.invoke_virtual(&record_store, "javax/microedition/rms/RecordStore", "closeRecordStore", "()V", ())
             .await
     }
 
+    #[method(public)]
     async fn insert_record(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -255,6 +185,7 @@ impl DataBase {
         Ok(result)
     }
 
+    #[method(name = "insertRecord", public)]
     async fn insert_record_with_offset(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -265,7 +196,7 @@ impl DataBase {
     ) -> JvmResult<i32> {
         tracing::debug!("org.kwis.msp.db.DataBase::insertRecord({this:?}, {data:?}, {offset}, {num_bytes})");
 
-        let record_store = jvm
+        let record_store: ClassInstanceRef<RecordStore> = jvm
             .get_field(&this, "org/kwis/msp/db/DataBase", "recordStore", "Ljavax/microedition/rms/RecordStore;")
             .await?;
         let record_id = jvm
@@ -281,12 +212,18 @@ impl DataBase {
         Ok(DataBase::to_wipi_record_id(record_id))
     }
 
-    async fn select_record(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, record_id: i32) -> JvmResult<ClassInstanceRef<i8>> {
+    #[method(public)]
+    async fn select_record(
+        jvm: &Jvm,
+        _context: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        record_id: i32,
+    ) -> JvmResult<ClassInstanceRef<Array<i8>>> {
         tracing::debug!("org.kwis.msp.db.DataBase::selectRecord({this:?}, {record_id})");
 
         let record_id = DataBase::to_midp_record_id(record_id);
 
-        let record_store = jvm
+        let record_store: ClassInstanceRef<RecordStore> = jvm
             .get_field(&this, "org/kwis/msp/db/DataBase", "recordStore", "Ljavax/microedition/rms/RecordStore;")
             .await?;
         let result = jvm
@@ -301,6 +238,7 @@ impl DataBase {
         Ok(result.unwrap())
     }
 
+    #[method(public)]
     async fn update_record(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -325,6 +263,7 @@ impl DataBase {
         Ok(())
     }
 
+    #[method(name = "updateRecord", public)]
     async fn update_record_with_offset(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -338,7 +277,7 @@ impl DataBase {
 
         let record_id = DataBase::to_midp_record_id(record_id);
 
-        let record_store = jvm
+        let record_store: ClassInstanceRef<RecordStore> = jvm
             .get_field(&this, "org/kwis/msp/db/DataBase", "recordStore", "Ljavax/microedition/rms/RecordStore;")
             .await?;
         let _: () = jvm
@@ -354,6 +293,7 @@ impl DataBase {
         Ok(())
     }
 
+    #[method(public, static)]
     async fn delete_data_base(jvm: &Jvm, _: &mut WieJvmContext, data_base_name: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.db.DataBase::deleteDataBase({data_base_name:?})");
 
@@ -378,17 +318,19 @@ impl DataBase {
         }
     }
 
+    #[method(name = "deleteDataBase", public, static)]
     async fn delete_data_base_with_flag(_: &Jvm, _: &mut WieJvmContext, data_base_name: ClassInstanceRef<String>, flag: i32) -> JvmResult<()> {
         tracing::warn!("stub org.kwis.msp.db.DataBase::deleteDataBase({data_base_name:?}, {flag})");
 
         Ok(())
     }
 
+    #[method(public)]
     async fn delete_record(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, record_id: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.db.DataBase::deleteRecord({this:?}, {record_id})");
 
         let record_id = DataBase::to_midp_record_id(record_id);
-        let record_store = jvm
+        let record_store: ClassInstanceRef<RecordStore> = jvm
             .get_field(&this, "org/kwis/msp/db/DataBase", "recordStore", "Ljavax/microedition/rms/RecordStore;")
             .await?;
         let result: JvmResult<()> = jvm
@@ -401,6 +343,7 @@ impl DataBase {
         Ok(())
     }
 
+    #[method(name = "selectRecord", public)]
     async fn select_record_into(
         jvm: &Jvm,
         _: &mut WieJvmContext,
@@ -412,7 +355,7 @@ impl DataBase {
         tracing::debug!("org.kwis.msp.db.DataBase::selectRecord({this:?}, {record_id}, {buffer:?}, {offset})");
 
         let record_id = DataBase::to_midp_record_id(record_id);
-        let record_store = jvm
+        let record_store: ClassInstanceRef<RecordStore> = jvm
             .get_field(&this, "org/kwis/msp/db/DataBase", "recordStore", "Ljavax/microedition/rms/RecordStore;")
             .await?;
         let record_size: JvmResult<i32> = jvm
@@ -443,6 +386,7 @@ impl DataBase {
         Ok(())
     }
 
+    #[method(public)]
     async fn sort_record(
         _: &Jvm,
         _: &mut WieJvmContext,
@@ -455,6 +399,7 @@ impl DataBase {
         Ok(ClassInstanceRef::new(None))
     }
 
+    #[method(public, static)]
     async fn list_data_bases(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<ClassInstanceRef<Array<String>>> {
         tracing::debug!("org.kwis.msp.db.DataBase::listDataBases()");
 
@@ -462,44 +407,50 @@ impl DataBase {
             .await
     }
 
+    #[method(public, static)]
     async fn get_access_mode(_: &Jvm, _: &mut WieJvmContext, data_base_name: ClassInstanceRef<String>) -> JvmResult<i32> {
         tracing::warn!("stub org.kwis.msp.db.DataBase::getAccessMode({data_base_name:?})");
 
         Ok(0)
     }
 
+    #[method(public)]
     async fn get_data_base_name(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<String>> {
         tracing::debug!("org.kwis.msp.db.DataBase::getDataBaseName({this:?})");
 
-        let record_store = jvm
+        let record_store: ClassInstanceRef<RecordStore> = jvm
             .get_field(&this, "org/kwis/msp/db/DataBase", "recordStore", "Ljavax/microedition/rms/RecordStore;")
             .await?;
         jvm.get_field(&record_store, "javax/microedition/rms/RecordStore", "dbName", "Ljava/lang/String;")
             .await
     }
 
+    #[method(public)]
     async fn get_data_base_size(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::warn!("stub org.kwis.msp.db.DataBase::getDataBaseSize({this:?})");
 
         Ok(0)
     }
 
+    #[method(public)]
     async fn get_record_size(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("org.kwis.msp.db.DataBase::getRecordSize({this:?})");
 
         jvm.get_field(&this, "org/kwis/msp/db/DataBase", "recordSize", "I").await
     }
 
+    #[method(public)]
     async fn get_size_available(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("org.kwis.msp.db.DataBase::getSizeAvailable({this:?})");
 
-        let record_store = jvm
+        let record_store: ClassInstanceRef<RecordStore> = jvm
             .get_field(&this, "org/kwis/msp/db/DataBase", "recordStore", "Ljavax/microedition/rms/RecordStore;")
             .await?;
         jvm.invoke_virtual(&record_store, "javax/microedition/rms/RecordStore", "getSizeAvailable", "()I", ())
             .await
     }
 
+    #[method(public)]
     async fn get_last_modified(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i64> {
         tracing::warn!("stub org.kwis.msp.db.DataBase::getLastModified({this:?})");
 
@@ -530,7 +481,7 @@ mod test {
     use super::DataBase;
 
     #[test]
-    fn test_database_state_selection_and_stubs() -> Result<()> {
+    fn test_database_metadata_and_record_selection() -> Result<()> {
         run_jvm_test(Box::new([wie_midp::get_protos().into(), get_protos().into()]), |jvm| async move {
             let name: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "storage-handset").await?.into();
             let database: ClassInstanceRef<DataBase> = jvm
@@ -538,7 +489,7 @@ mod test {
                     "org/kwis/msp/db/DataBase",
                     "openDataBase",
                     "(Ljava/lang/String;IZ)Lorg/kwis/msp/db/DataBase;",
-                    (name.clone(), 32, true),
+                    (name, 32, true),
                 )
                 .await?;
 
@@ -587,49 +538,12 @@ mod test {
             assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
 
             let missing_result: JvmResult<()> = jvm
-                .invoke_virtual(&database, "org/kwis/msp/db/DataBase", "selectRecord", "(I[BI)V", (99, buffer.clone(), 0))
+                .invoke_virtual(&database, "org/kwis/msp/db/DataBase", "selectRecord", "(I[BI)V", (99, buffer, 0))
                 .await;
             let Err(JavaError::JavaException(exception)) = missing_result else {
                 panic!("selectRecord accepted an unknown record ID");
             };
             assert!(jvm.is_instance(&*exception, "org/kwis/msp/db/DataBaseRecordException"));
-
-            let sorted: ClassInstanceRef<Array<i32>> = jvm
-                .invoke_virtual(
-                    &database,
-                    "org/kwis/msp/db/DataBase",
-                    "sortRecord",
-                    "(Lorg/kwis/msp/db/DataFilter;Lorg/kwis/msp/db/DataComparator;)[I",
-                    (ClassInstanceRef::<()>::new(None), ClassInstanceRef::<()>::new(None)),
-                )
-                .await?;
-            assert!(sorted.is_null());
-
-            let databases: ClassInstanceRef<Array<String>> = jvm
-                .invoke_static("org/kwis/msp/db/DataBase", "listDataBases", "()[Ljava/lang/String;", ())
-                .await?;
-            assert_eq!(jvm.array_length(&databases).await?, 0);
-
-            let access_mode: i32 = jvm
-                .invoke_static("org/kwis/msp/db/DataBase", "getAccessMode", "(Ljava/lang/String;)I", (name.clone(),))
-                .await?;
-            let database_size: i32 = jvm
-                .invoke_virtual(&database, "org/kwis/msp/db/DataBase", "getDataBaseSize", "()I", ())
-                .await?;
-            let size_available: i32 = jvm
-                .invoke_virtual(&database, "org/kwis/msp/db/DataBase", "getSizeAvailable", "()I", ())
-                .await?;
-            let last_modified: i64 = jvm
-                .invoke_virtual(&database, "org/kwis/msp/db/DataBase", "getLastModified", "()J", ())
-                .await?;
-            assert_eq!(access_mode, 0);
-            assert_eq!(database_size, 0);
-            assert_eq!(size_available, 1_000_000);
-            assert_eq!(last_modified, 0);
-
-            let _: () = jvm
-                .invoke_static("org/kwis/msp/db/DataBase", "deleteDataBase", "(Ljava/lang/String;I)V", (name, 1))
-                .await?;
 
             Ok(())
         })

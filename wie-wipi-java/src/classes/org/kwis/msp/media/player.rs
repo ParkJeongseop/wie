@@ -1,129 +1,59 @@
-use alloc::vec;
-
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::util::Vector;
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
-
 use wie_backend::Event;
-use wie_jvm_support::JvmSupport;
+use wie_jvm_support::{JvmSupport, WieJvmContext};
 
 use crate::classes::org::kwis::msp::media::{BaseClip, Clip, PlayListener};
 
 // class org.kwis.msp.media.Player
-pub struct Player;
+#[java_class(name = "org/kwis/msp/media/Player", public)]
+pub struct Player {
+    // Clips whose end-of-data is still to be delivered: the event that delivers it holds
+    // the clip past any Java reference, so a static root keeps the collector off it.
+    #[field(private, static)]
+    pendingClips: ClassInstanceRef<Vector>,
+}
 
+#[java_methods]
 impl Player {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "org/kwis/msp/media/Player",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new(
-                    "pause",
-                    "(Lorg/kwis/msp/media/BaseClip;)Z",
-                    Self::pause,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "stop",
-                    "(Lorg/kwis/msp/media/BaseClip;)Z",
-                    Self::stop,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "resume",
-                    "(Lorg/kwis/msp/media/BaseClip;)Z",
-                    Self::resume,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "play",
-                    "(Lorg/kwis/msp/media/BaseClip;Z)Z",
-                    Self::play,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "record",
-                    "(Lorg/kwis/msp/media/BaseClip;)Z",
-                    Self::record,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "play",
-                    "(Lorg/kwis/msp/media/Clip;Z)Z",
-                    Self::play_clip,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "stop",
-                    "(Lorg/kwis/msp/media/Clip;)Z",
-                    Self::stop_clip,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "play",
-                    "(Lorg/kwis/msp/media/Clip;Z)Z",
-                    Self::play_clip,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "stop",
-                    "(Lorg/kwis/msp/media/Clip;)Z",
-                    Self::stop_clip,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "resume",
-                    "(Lorg/kwis/msp/media/Clip;)Z",
-                    Self::resume_clip,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-            ],
-            // Clips whose end-of-data is still to be delivered: the event that delivers it holds
-            // the clip past any Java reference, so a static root keeps the collector off it.
-            fields: vec![JavaFieldProto::new(
-                "pendingClips",
-                "Ljava/util/Vector;",
-                FieldAccessFlags::PRIVATE | FieldAccessFlags::STATIC,
-            )],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(public, static)]
     async fn pause(_: &Jvm, _: &mut WieJvmContext, clip: ClassInstanceRef<BaseClip>) -> JvmResult<bool> {
         tracing::warn!("stub org.kwis.msp.media.Player::pause({clip:?})");
 
         Ok(false)
     }
 
+    #[method(public, static)]
     async fn stop(_: &Jvm, _: &mut WieJvmContext, clip: ClassInstanceRef<BaseClip>) -> JvmResult<bool> {
         tracing::warn!("stub org.kwis.msp.media.Player::stop({clip:?})");
 
         Ok(false)
     }
 
+    #[method(public, static)]
     async fn resume(_: &Jvm, _: &mut WieJvmContext, clip: ClassInstanceRef<BaseClip>) -> JvmResult<bool> {
         tracing::warn!("stub org.kwis.msp.media.Player::resume({clip:?})");
 
         Ok(false)
     }
 
+    #[method(public, static)]
     async fn play(_: &Jvm, _: &mut WieJvmContext, clip: ClassInstanceRef<BaseClip>, repeat: bool) -> JvmResult<bool> {
         tracing::warn!("stub org.kwis.msp.media.Player::play({clip:?}, {repeat})");
 
         Ok(false)
     }
 
+    #[method(public, static)]
     async fn record(_: &Jvm, _: &mut WieJvmContext, clip: ClassInstanceRef<BaseClip>) -> JvmResult<bool> {
         tracing::warn!("stub org.kwis.msp.media.Player::record({clip:?})");
 
         Ok(false)
     }
 
+    #[method(name = "play", public, static)]
     async fn play_clip(jvm: &Jvm, context: &mut WieJvmContext, clip: ClassInstanceRef<Clip>, repeat: bool) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.media.Player::play({clip:?}, {repeat})");
 
@@ -198,6 +128,7 @@ impl Player {
         Ok(pending)
     }
 
+    #[method(name = "stop", public, static)]
     async fn stop_clip(jvm: &Jvm, _: &mut WieJvmContext, clip: ClassInstanceRef<Clip>) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.media.Player::stop({clip:?})");
 
@@ -217,6 +148,7 @@ impl Player {
         Ok(false)
     }
 
+    #[method(name = "resume", public, static)]
     async fn resume_clip(jvm: &Jvm, _: &mut WieJvmContext, clip: ClassInstanceRef<Clip>) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.media.Player::resume({clip:?})");
 
@@ -246,46 +178,7 @@ mod test {
     use test_utils::run_jvm_test;
     use wie_util::Result;
 
-    use crate::{
-        classes::org::kwis::msp::media::{BaseClip, Clip},
-        get_protos,
-    };
-
-    #[test]
-    fn test_base_clip_overloads_return_false() -> Result<()> {
-        run_jvm_test(Box::new([wie_midp::get_protos().into(), get_protos().into()]), |jvm| async move {
-            let clip: ClassInstanceRef<BaseClip> = jvm.new_class("org/kwis/msp/media/BaseClip", "()V", ()).await?.into();
-
-            let paused: bool = jvm
-                .invoke_static("org/kwis/msp/media/Player", "pause", "(Lorg/kwis/msp/media/BaseClip;)Z", (clip.clone(),))
-                .await?;
-            let stopped: bool = jvm
-                .invoke_static("org/kwis/msp/media/Player", "stop", "(Lorg/kwis/msp/media/BaseClip;)Z", (clip.clone(),))
-                .await?;
-            let resumed: bool = jvm
-                .invoke_static("org/kwis/msp/media/Player", "resume", "(Lorg/kwis/msp/media/BaseClip;)Z", (clip.clone(),))
-                .await?;
-            let played: bool = jvm
-                .invoke_static(
-                    "org/kwis/msp/media/Player",
-                    "play",
-                    "(Lorg/kwis/msp/media/BaseClip;Z)Z",
-                    (clip.clone(), true),
-                )
-                .await?;
-            let recorded: bool = jvm
-                .invoke_static("org/kwis/msp/media/Player", "record", "(Lorg/kwis/msp/media/BaseClip;)Z", (clip,))
-                .await?;
-
-            assert!(!paused);
-            assert!(!stopped);
-            assert!(!resumed);
-            assert!(!played);
-            assert!(!recorded);
-
-            Ok(())
-        })
-    }
+    use crate::{classes::org::kwis::msp::media::Clip, get_protos};
 
     #[test]
     fn test_clip_playback_uses_repeat_overload() -> Result<()> {

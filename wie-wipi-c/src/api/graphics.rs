@@ -34,6 +34,20 @@ const FRAMEBUFFER_DEPTH: u32 = 16; // XXX hardcode to 16bpp as some game require
 /// blend, which no title's function can be mistaken for.
 const ALPHA_PIXEL_OP: WIPICWord = 1;
 
+/// The clip a graphics context sets, or `bounds` when its clip flag is off.
+pub fn context_clip(gctx: &WIPICGraphicsContext, bounds: Clip) -> Clip {
+    if gctx.mask & 1 == 0 {
+        return bounds;
+    }
+    let [left, top, right, bottom] = gctx.clip.map(|value| i32::from(value as i16));
+    Clip {
+        x: left,
+        y: top,
+        width: (right - left).max(0) as u32,
+        height: (bottom - top).max(0) as u32,
+    }
+}
+
 /// Intersects a draw's own rectangle with the graphics context's clip. The record keeps the clip as
 /// [left, top, right, bottom], the right and bottom edges outside it, in the destination's
 /// coordinates (as wide as the carrier's layout makes them); an empty one, which is what `MC_grpInitContext` leaves and what

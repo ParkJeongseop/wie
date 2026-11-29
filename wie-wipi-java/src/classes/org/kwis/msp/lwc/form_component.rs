@@ -1,32 +1,17 @@
-use alloc::vec;
-
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::JavaMethodProto;
-use jvm_types::{ClassAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 use crate::classes::org::kwis::msp::lwc::Component;
 
 // class org.kwis.msp.lwc.FormComponent
+#[java_class(name = "org/kwis/msp/lwc/FormComponent", extends = "org/kwis/msp/lwc/ContainerComponent", public)]
 pub struct FormComponent;
 
+#[java_methods]
 impl FormComponent {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "org/kwis/msp/lwc/FormComponent",
-            parent_class: Some("org/kwis/msp/lwc/ContainerComponent"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("<init>", "(Z)V", Self::init_with_orientation, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("setFocus", "(Lorg/kwis/msp/lwc/Component;)V", Self::set_focus, MethodAccessFlags::PUBLIC),
-            ],
-            fields: vec![],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(constructor, public)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("stub org.kwis.msp.lwc.FormComponent::<init>({this:?})");
 
@@ -34,6 +19,7 @@ impl FormComponent {
             .await
     }
 
+    #[method(constructor, public)]
     async fn init_with_orientation(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, vertical: bool) -> JvmResult<()> {
         tracing::debug!("stub org.kwis.msp.lwc.FormComponent::<init>({this:?}, {vertical})");
 
@@ -41,6 +27,7 @@ impl FormComponent {
             .await
     }
 
+    #[method(public)]
     async fn set_focus(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, component: ClassInstanceRef<Component>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.FormComponent::setFocus({this:?}, {component:?})");
 

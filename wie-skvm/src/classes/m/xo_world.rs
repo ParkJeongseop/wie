@@ -1,70 +1,33 @@
-use alloc::vec;
-
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::JavaMethodProto;
-use jvm_types::{ClassAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::io::InputStream;
 use wie_midp::classes::javax::microedition::lcdui::Graphics;
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 use super::{A3, V3, a3::IDENTITY, angle_to_radians, fixed};
 
 // class m.XO_World
+#[java_class(name = "m/XO_World", public)]
 pub struct XOWorld;
 
+#[java_methods]
 impl XOWorld {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "m/XO_World",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("sin", "(I)I", Self::sin, MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC),
-                JavaMethodProto::new("cos", "(I)I", Self::cos, MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC),
-                JavaMethodProto::new(
-                    "getViewTrans",
-                    "(Lm/V3;Lm/V3;Lm/V3;Lm/A3;)V",
-                    Self::get_view_trans,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new("rotY", "(ILm/A3;)V", Self::rot_y, MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC),
-                JavaMethodProto::new("rotZ", "(ILm/A3;)V", Self::rot_z, MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC),
-                JavaMethodProto::new("loadMBAC", "(Ljava/io/InputStream;)I", Self::load_mbac, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("loadMTRA", "(Ljava/io/InputStream;)I", Self::load_mtra, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("loadBMP", "(Ljava/io/InputStream;)I", Self::load_bmp, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("shareData", "(Lm/XO_World;)V", Self::share_data, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "setVram",
-                    "(Ljavax/microedition/lcdui/Graphics;Lm/XO_World;II)V",
-                    Self::set_vram,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new("setView", "(Lm/A3;IIII)V", Self::set_view, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("setClip", "(IIII)V", Self::set_clip, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("setPosture", "(II)V", Self::set_posture, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getMaxFrame", "(I)I", Self::get_max_frame, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("draw", "(Ljavax/microedition/lcdui/Graphics;)V", Self::draw, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("dispose", "()V", Self::dispose, MethodAccessFlags::PUBLIC),
-            ],
-            fields: vec![],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(constructor, public)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("m.XO_World::<init>({this:?})");
 
         jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await
     }
 
+    #[method(public, static)]
     async fn sin(_: &Jvm, _: &mut WieJvmContext, angle: i32) -> JvmResult<i32> {
         tracing::debug!("m.XO_World::sin({angle})");
 
         Ok(fixed(libm::sin(angle_to_radians(angle))))
     }
 
+    #[method(public, static)]
     async fn cos(_: &Jvm, _: &mut WieJvmContext, angle: i32) -> JvmResult<i32> {
         tracing::debug!("m.XO_World::cos({angle})");
 
@@ -73,6 +36,7 @@ impl XOWorld {
 
     /// The transform that takes a point into the camera's frame: the basis of a look-at from
     /// `position` towards `target`, with the camera's position carried through it.
+    #[method(public, static)]
     async fn get_view_trans(
         jvm: &Jvm,
         _: &mut WieJvmContext,
@@ -103,6 +67,7 @@ impl XOWorld {
         A3::write(jvm, &out, cells).await
     }
 
+    #[method(public, static)]
     async fn rot_y(jvm: &Jvm, _: &mut WieJvmContext, angle: i32, target: ClassInstanceRef<A3>) -> JvmResult<()> {
         tracing::debug!("m.XO_World::rotY({angle}, {target:?})");
 
@@ -113,6 +78,7 @@ impl XOWorld {
         A3::write(jvm, &target, cells).await
     }
 
+    #[method(public, static)]
     async fn rot_z(jvm: &Jvm, _: &mut WieJvmContext, angle: i32, target: ClassInstanceRef<A3>) -> JvmResult<()> {
         tracing::debug!("m.XO_World::rotZ({angle}, {target:?})");
 
@@ -131,30 +97,35 @@ impl XOWorld {
 
     // The renderer keeps no model: a loader answers a handle the title discards, and a model with
     // no frames is what an unloaded motion has.
+    #[method(name = "loadMBAC", public)]
     async fn load_mbac(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, stream: ClassInstanceRef<InputStream>) -> JvmResult<i32> {
         tracing::warn!("stub m.XO_World::loadMBAC({this:?}, {stream:?})");
 
         Ok(0)
     }
 
+    #[method(name = "loadMTRA", public)]
     async fn load_mtra(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, stream: ClassInstanceRef<InputStream>) -> JvmResult<i32> {
         tracing::warn!("stub m.XO_World::loadMTRA({this:?}, {stream:?})");
 
         Ok(0)
     }
 
+    #[method(name = "loadBMP", public)]
     async fn load_bmp(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, stream: ClassInstanceRef<InputStream>) -> JvmResult<i32> {
         tracing::warn!("stub m.XO_World::loadBMP({this:?}, {stream:?})");
 
         Ok(0)
     }
 
+    #[method(public)]
     async fn share_data(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, other: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::warn!("stub m.XO_World::shareData({this:?}, {other:?})");
 
         Ok(())
     }
 
+    #[method(public)]
     async fn set_vram(
         _: &Jvm,
         _: &mut WieJvmContext,
@@ -170,6 +141,7 @@ impl XOWorld {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[method(public)]
     async fn set_view(
         _: &Jvm,
         _: &mut WieJvmContext,
@@ -185,30 +157,35 @@ impl XOWorld {
         Ok(())
     }
 
+    #[method(public)]
     async fn set_clip(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32, width: i32, height: i32) -> JvmResult<()> {
         tracing::warn!("stub m.XO_World::setClip({this:?}, {x}, {y}, {width}, {height})");
 
         Ok(())
     }
 
+    #[method(public)]
     async fn set_posture(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, motion: i32, frame: i32) -> JvmResult<()> {
         tracing::warn!("stub m.XO_World::setPosture({this:?}, {motion}, {frame})");
 
         Ok(())
     }
 
+    #[method(public)]
     async fn get_max_frame(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, motion: i32) -> JvmResult<i32> {
         tracing::warn!("stub m.XO_World::getMaxFrame({this:?}, {motion})");
 
         Ok(0)
     }
 
+    #[method(public)]
     async fn draw(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
         tracing::warn!("stub m.XO_World::draw({this:?}, {graphics:?})");
 
         Ok(())
     }
 
+    #[method(public)]
     async fn dispose(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::warn!("stub m.XO_World::dispose({this:?})");
 

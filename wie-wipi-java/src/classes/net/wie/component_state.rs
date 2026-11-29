@@ -1,14 +1,13 @@
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::{
     lang::{Object, String},
     util::Hashtable,
 };
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 use crate::classes::org::kwis::msp::{lcdui::Image, lwc::ActionListener};
 
@@ -16,27 +15,25 @@ use crate::classes::org::kwis::msp::{lcdui::Image, lwc::ActionListener};
 // text, a button's picture, a shell's title), to call (a button's listener) and where it was placed.
 // It is kept beside the component in a static table rather than on it, because titles subclass
 // components and lay their own fields out after the SDK's.
-pub struct ComponentState;
+#[java_class(name = "net/wie/ComponentState", public)]
+pub struct ComponentState {
+    #[field(private)]
+    text: ClassInstanceRef<String>,
+    #[field(private)]
+    image: ClassInstanceRef<Image>,
+    #[field(private)]
+    bounds: Array<i32>,
+    #[field(private)]
+    listener: ClassInstanceRef<ActionListener>,
+    #[field(private)]
+    data: ClassInstanceRef<Object>,
+    #[field(private, static)]
+    states: ClassInstanceRef<Hashtable>,
+}
 
+#[java_methods]
 impl ComponentState {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "net/wie/ComponentState",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PUBLIC)],
-            fields: vec![
-                JavaFieldProto::new("text", "Ljava/lang/String;", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("image", "Lorg/kwis/msp/lcdui/Image;", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("bounds", "[I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("listener", "Lorg/kwis/msp/lwc/ActionListener;", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("data", "Ljava/lang/Object;", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("states", "Ljava/util/Hashtable;", FieldAccessFlags::PRIVATE | FieldAccessFlags::STATIC),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(constructor, public)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("net.wie.ComponentState::<init>({this:?})");
 

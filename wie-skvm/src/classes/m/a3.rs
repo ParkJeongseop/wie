@@ -1,10 +1,7 @@
-use alloc::vec;
-
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 use super::{ONE, V3};
 
@@ -15,31 +12,39 @@ const CELLS: [&str; 12] = ["m00", "m01", "m02", "m03", "m10", "m11", "m12", "m13
 pub const IDENTITY: [i32; 12] = [ONE as i32, 0, 0, 0, 0, ONE as i32, 0, 0, 0, 0, ONE as i32, 0];
 
 // class m.A3
-pub struct A3;
+#[java_class(name = "m/A3", public)]
+pub struct A3 {
+    #[field(public)]
+    m00: i32,
+    #[field(public)]
+    m01: i32,
+    #[field(public)]
+    m02: i32,
+    #[field(public)]
+    m03: i32,
+    #[field(public)]
+    m10: i32,
+    #[field(public)]
+    m11: i32,
+    #[field(public)]
+    m12: i32,
+    #[field(public)]
+    m13: i32,
+    #[field(public)]
+    m20: i32,
+    #[field(public)]
+    m21: i32,
+    #[field(public)]
+    m22: i32,
+    #[field(public)]
+    m23: i32,
+}
 
+#[java_methods]
 impl A3 {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "m/A3",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("ident", "()V", Self::ident, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("set", "(Lm/A3;)V", Self::set, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("mul", "(Lm/A3;Lm/A3;)V", Self::mul, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("trans", "(Lm/V3;Lm/V3;)V", Self::trans, MethodAccessFlags::PUBLIC),
-            ],
-            fields: CELLS
-                .iter()
-                .map(|name| JavaFieldProto::new(name, "I", FieldAccessFlags::PUBLIC))
-                .collect(),
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
     // A new transform is the identity, which a camera built from a rotation and a translation
     // starts from.
+    #[method(constructor, public)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("m.A3::<init>({this:?})");
 
@@ -47,12 +52,14 @@ impl A3 {
         Self::write(jvm, &this, IDENTITY).await
     }
 
+    #[method(public)]
     async fn ident(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("m.A3::ident({this:?})");
 
         Self::write(jvm, &this, IDENTITY).await
     }
 
+    #[method(public)]
     async fn set(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, source: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("m.A3::set({this:?}, {source:?})");
 
@@ -62,6 +69,7 @@ impl A3 {
 
     /// `this = left * right`: the rotation is renormalized by the fixed point and `left`'s
     /// translation is carried through `right`'s rotation.
+    #[method(public)]
     async fn mul(
         jvm: &Jvm,
         _: &mut WieJvmContext,
@@ -88,6 +96,7 @@ impl A3 {
 
     /// Applies the transform to a point: the rotation is fixed point, the translation in the
     /// coordinate's own units.
+    #[method(public)]
     async fn trans(
         jvm: &Jvm,
         _: &mut WieJvmContext,

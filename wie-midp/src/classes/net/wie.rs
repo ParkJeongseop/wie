@@ -4,7 +4,7 @@ mod event_queue;
 mod item_state_event;
 mod key_map;
 mod launcher;
-mod record_enumeration_impl;
+mod record_enumeration;
 mod smaf_player;
 mod wie_error;
 
@@ -15,7 +15,7 @@ pub use self::{
     item_state_event::ItemStateEvent,
     key_map::KeyMap,
     launcher::Launcher,
-    record_enumeration_impl::RecordEnumerationImpl,
+    record_enumeration::RecordEnumeration,
     smaf_player::SmafPlayer,
     wie_error::WieError,
 };

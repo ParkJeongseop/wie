@@ -1,43 +1,23 @@
-use alloc::vec;
-
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 // class wec.SYSTheme: LG's theme store, where a title offers a sound as a ringtone. The handset's
 // store is not here, so saving an item is refused. 월드장기체스 links the class at load.
-pub struct SYSTheme;
+#[java_class(name = "wec/SYSTheme", public)]
+pub struct SYSTheme {
+    // Native imports link this field eagerly.
+    #[field(public, static, final)]
+    FORMAT_SOUND_MA3: i32,
+    #[field(public, static, final)]
+    ITEM_GROUP_SOUND_DEFAULT: i32,
+}
 
+#[java_methods]
 impl SYSTheme {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "wec/SYSTheme",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<clinit>", "()V", Self::cl_init, MethodAccessFlags::STATIC),
-                JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("saveItem", "(IILjava/lang/String;[BI)I", Self::save_item, MethodAccessFlags::PUBLIC),
-            ],
-            fields: vec![
-                JavaFieldProto::new(
-                    "FORMAT_SOUND_MA3",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new(
-                    "ITEM_GROUP_SOUND_DEFAULT",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<()> {
         tracing::debug!("wec.SYSTheme::<clinit>");
 
@@ -48,6 +28,7 @@ impl SYSTheme {
         Ok(())
     }
 
+    #[method(constructor, public)]
     async fn init(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("wec.SYSTheme::<init>({this:?})");
 
@@ -55,6 +36,7 @@ impl SYSTheme {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[method(public)]
     async fn save_item(
         _: &Jvm,
         _: &mut WieJvmContext,

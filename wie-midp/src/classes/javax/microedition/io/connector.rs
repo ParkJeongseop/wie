@@ -1,131 +1,91 @@
-use alloc::vec;
+use alloc::string::String as RustString;
 
-use jvm::{ClassInstanceRef, JavaError, Jvm, Result as JvmResult, runtime::JavaLangString};
-use jvm_class_proto::JavaMethodProto;
-use jvm_types::{ClassAccessFlags, MethodAccessFlags};
+use jvm::{ClassInstanceRef, JavaError, Jvm, Result, runtime::JavaLangString};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::{
     io::{DataInputStream, DataOutputStream, InputStream, OutputStream},
     lang::String,
 };
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
-use super::Connection;
+use crate::classes::javax::microedition::io::Connection;
 
 // class javax.microedition.io.Connector
 //
 // The host gives applications no network: every open fails the way a handset without coverage
 // does, with ConnectionNotFoundException (an IOException), which titles handle as "network error".
+#[java_class(name = "javax/microedition/io/Connector", public)]
 pub struct Connector;
 
+#[java_methods]
 impl Connector {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "javax/microedition/io/Connector",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new(
-                    "open",
-                    "(Ljava/lang/String;)Ljavax/microedition/io/Connection;",
-                    Self::open,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "open",
-                    "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
-                    Self::open_with_mode,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "open",
-                    "(Ljava/lang/String;IZ)Ljavax/microedition/io/Connection;",
-                    Self::open_with_timeouts,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "openInputStream",
-                    "(Ljava/lang/String;)Ljava/io/InputStream;",
-                    Self::open_input_stream,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "openDataInputStream",
-                    "(Ljava/lang/String;)Ljava/io/DataInputStream;",
-                    Self::open_data_input_stream,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "openOutputStream",
-                    "(Ljava/lang/String;)Ljava/io/OutputStream;",
-                    Self::open_output_stream,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "openDataOutputStream",
-                    "(Ljava/lang/String;)Ljava/io/DataOutputStream;",
-                    Self::open_data_output_stream,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-            ],
-            fields: vec![],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
+    #[method(public, static)]
+    async fn open(jvm: &Jvm, _: &mut WieJvmContext, name: ClassInstanceRef<String>) -> Result<ClassInstanceRef<Connection>> {
+        tracing::warn!("stub javax.microedition.io.Connector::open({name:?})");
+
+        Err(Self::unavailable(jvm, &name).await)
     }
 
+    #[method(name = "open", public, static)]
+    async fn open_with_mode(jvm: &Jvm, _: &mut WieJvmContext, name: ClassInstanceRef<String>, mode: i32) -> Result<ClassInstanceRef<Connection>> {
+        tracing::warn!("stub javax.microedition.io.Connector::open({name:?}, {mode})");
+
+        Err(Self::unavailable(jvm, &name).await)
+    }
+
+    #[method(name = "open", public, static)]
+    async fn open_with_mode_and_timeouts(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        name: ClassInstanceRef<String>,
+        mode: i32,
+        timeouts: bool,
+    ) -> Result<ClassInstanceRef<Connection>> {
+        tracing::warn!("stub javax.microedition.io.Connector::open({name:?}, {mode}, {timeouts})");
+
+        Err(Self::unavailable(jvm, &name).await)
+    }
+
+    #[method(public, static)]
+    async fn open_input_stream(jvm: &Jvm, _: &mut WieJvmContext, name: ClassInstanceRef<String>) -> Result<ClassInstanceRef<InputStream>> {
+        tracing::warn!("stub javax.microedition.io.Connector::openInputStream({name:?})");
+
+        Err(Self::unavailable(jvm, &name).await)
+    }
+
+    #[method(public, static)]
+    async fn open_data_input_stream(jvm: &Jvm, _: &mut WieJvmContext, name: ClassInstanceRef<String>) -> Result<ClassInstanceRef<DataInputStream>> {
+        tracing::warn!("stub javax.microedition.io.Connector::openDataInputStream({name:?})");
+
+        Err(Self::unavailable(jvm, &name).await)
+    }
+
+    #[method(public, static)]
+    async fn open_output_stream(jvm: &Jvm, _: &mut WieJvmContext, name: ClassInstanceRef<String>) -> Result<ClassInstanceRef<OutputStream>> {
+        tracing::warn!("stub javax.microedition.io.Connector::openOutputStream({name:?})");
+
+        Err(Self::unavailable(jvm, &name).await)
+    }
+
+    #[method(public, static)]
+    async fn open_data_output_stream(jvm: &Jvm, _: &mut WieJvmContext, name: ClassInstanceRef<String>) -> Result<ClassInstanceRef<DataOutputStream>> {
+        tracing::warn!("stub javax.microedition.io.Connector::openDataOutputStream({name:?})");
+
+        Err(Self::unavailable(jvm, &name).await)
+    }
+
+    // The exception carries the refused URL so that a title's error report names the connection.
     async fn unavailable(jvm: &Jvm, name: &ClassInstanceRef<String>) -> JavaError {
         let name = if name.is_null() {
-            alloc::string::String::new()
+            RustString::new()
         } else {
             match JavaLangString::to_rust_string(jvm, name).await {
                 Ok(name) => name,
                 Err(error) => return error,
             }
         };
-        tracing::warn!("javax.microedition.io.Connector: no network, refusing {name}");
 
         jvm.exception("javax/microedition/io/ConnectionNotFoundException", &name).await
-    }
-
-    async fn open(jvm: &Jvm, _: &mut WieJvmContext, name: ClassInstanceRef<String>) -> JvmResult<ClassInstanceRef<Connection>> {
-        Err(Self::unavailable(jvm, &name).await)
-    }
-
-    async fn open_with_mode(jvm: &Jvm, _: &mut WieJvmContext, name: ClassInstanceRef<String>, _mode: i32) -> JvmResult<ClassInstanceRef<Connection>> {
-        Err(Self::unavailable(jvm, &name).await)
-    }
-
-    async fn open_with_timeouts(
-        jvm: &Jvm,
-        _: &mut WieJvmContext,
-        name: ClassInstanceRef<String>,
-        _mode: i32,
-        _timeouts: bool,
-    ) -> JvmResult<ClassInstanceRef<Connection>> {
-        Err(Self::unavailable(jvm, &name).await)
-    }
-
-    async fn open_input_stream(jvm: &Jvm, _: &mut WieJvmContext, name: ClassInstanceRef<String>) -> JvmResult<ClassInstanceRef<InputStream>> {
-        Err(Self::unavailable(jvm, &name).await)
-    }
-
-    async fn open_data_input_stream(
-        jvm: &Jvm,
-        _: &mut WieJvmContext,
-        name: ClassInstanceRef<String>,
-    ) -> JvmResult<ClassInstanceRef<DataInputStream>> {
-        Err(Self::unavailable(jvm, &name).await)
-    }
-
-    async fn open_output_stream(jvm: &Jvm, _: &mut WieJvmContext, name: ClassInstanceRef<String>) -> JvmResult<ClassInstanceRef<OutputStream>> {
-        Err(Self::unavailable(jvm, &name).await)
-    }
-
-    async fn open_data_output_stream(
-        jvm: &Jvm,
-        _: &mut WieJvmContext,
-        name: ClassInstanceRef<String>,
-    ) -> JvmResult<ClassInstanceRef<DataOutputStream>> {
-        Err(Self::unavailable(jvm, &name).await)
     }
 }

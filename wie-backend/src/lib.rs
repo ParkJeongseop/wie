@@ -63,7 +63,12 @@ pub struct ProfileSample {
 /// more when the runtime shuts down to drain anything still in the buffer.
 pub type ProfileCallback = Box<dyn FnMut(Vec<ProfileSample>) + Send + Sync>;
 
+pub const DEFAULT_PHONE_NUMBER: &str = "01000000000";
+
+#[derive(Default)]
 pub struct Options {
+    /// `None` reports `DEFAULT_PHONE_NUMBER`.
+    pub phone_number: Option<String>,
     pub enable_gdbserver: bool,
     pub aot: Option<Box<dyn CompiledExecutor>>,
     pub profile: Option<ProfileCallback>,

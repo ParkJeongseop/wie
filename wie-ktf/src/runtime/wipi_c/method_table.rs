@@ -12,10 +12,10 @@ use wie_wipi_c::{
     api::{database, fs, graphics, im, kernel, media, misc, net, uic, util},
 };
 
-use super::user_memory;
 use crate::runtime::{
-    SVC_CATEGORY_WIPIC,
-    svc_ids::{WIPICFsMethodId, WIPICGraphicsMethodId, WIPICKernelMethodId, WIPICTableId},
+    SVC_CATEGORY_INIT, SVC_CATEGORY_WIPIC,
+    svc_ids::{InitSvcId, WIPICFsMethodId, WIPICGraphicsMethodId, WIPICKernelMethodId, WIPICTableId},
+    wipi_c::{plugin, user_memory},
 };
 
 fn gen_stub(id: WIPICWord, name: &'static str) -> WIPICMethodBody {
@@ -64,7 +64,7 @@ pub fn get_kernel_interface(core: &mut ArmCore) -> Result<WIPICKnlInterface> {
         reserved1: core.make_svc_stub(SVC_CATEGORY_WIPIC, table_id.function_id(WIPICKernelMethodId::Reserved1))?,
         reserved2: core.make_svc_stub(SVC_CATEGORY_WIPIC, table_id.function_id(WIPICKernelMethodId::Reserved2))?,
         reserved3: core.make_svc_stub(SVC_CATEGORY_WIPIC, table_id.function_id(WIPICKernelMethodId::Reserved3))?,
-        reserved4: core.make_svc_stub(SVC_CATEGORY_WIPIC, table_id.function_id(WIPICKernelMethodId::Reserved4))?,
+        reserved4: core.make_svc_stub(SVC_CATEGORY_INIT, InitSvcId::GetInterface)?,
         reserved5: core.make_svc_stub(SVC_CATEGORY_WIPIC, table_id.function_id(WIPICKernelMethodId::Reserved5))?,
         reserved6: core.make_svc_stub(SVC_CATEGORY_WIPIC, table_id.function_id(WIPICKernelMethodId::Reserved6))?,
         reserved7: core.make_svc_stub(SVC_CATEGORY_WIPIC, table_id.function_id(WIPICKernelMethodId::Reserved7))?,
@@ -176,7 +176,7 @@ pub fn get_util_method_table() -> Vec<WIPICMethodBody> {
         util::htons.into_body(),
         util::ntohl.into_body(),
         util::ntohs.into_body(),
-        util::inet_addr_int.into_body(),
+        util::inet_addr.into_body(),
         gen_stub(5, "MC_utilInetAddrStr"),
         gen_stub(6, "OEMC_utilHashbySHA1"),
     ]
@@ -221,47 +221,49 @@ pub fn get_uic_method_table() -> Vec<WIPICMethodBody> {
         uic::get_class.into_body(),
         uic::create.into_body(),
         uic::destroy.into_body(),
-        gen_stub(4, "MC_uicRepaint"),
-        gen_stub(5, "MC_uicPaint"),
-        gen_stub(6, "MC_uicGetClassName"),
-        gen_stub(7, "MC_uicIsInstance"),
-        gen_stub(8, "MC_uicHandleEvent"),
+        uic::repaint.into_body(),
+        uic::paint.into_body(),
+        uic::get_class_name.into_body(),
+        uic::is_instance.into_body(),
+        uic::handle_event.into_body(),
         uic::configure.into_body(),
-        gen_stub(10, "MC_uicGetGeometry"),
+        uic::get_geometry.into_body(),
         uic::set_enable.into_body(),
-        gen_stub(12, "MC_uicSetCallback"),
-        gen_stub(13, "MC_uicSetEventHandler"),
-        gen_stub(14, "MC_uicSetFont"),
-        gen_stub(15, "MC_uicGetFont"),
-        gen_stub(16, "MC_uicSetFgColor"),
-        gen_stub(17, "MC_uicSetBgColor"),
-        gen_stub(18, "MC_uicSetLabel"),
-        gen_stub(19, "MC_uicGetLabel"),
-        gen_stub(20, "MC_uicSetLabelAlignment"),
-        gen_stub(21, "MC_uicSetTimeMask"),
-        gen_stub(22, "MC_uicSetTime"),
-        gen_stub(23, "MC_uicSetTimeLong"),
+        gen_stub(12, "MC_uicUnk12"),
+        gen_stub(13, "MC_uicUnk13"),
+        uic::set_callback.into_body(),
+        uic::set_event_handler.into_body(),
+        uic::set_font.into_body(),
+        uic::get_font.into_body(),
+        uic::set_fg_color.into_body(),
+        uic::set_bg_color.into_body(),
+        gen_stub(20, "MC_uicSetLabel"),
+        gen_stub(21, "MC_uicGetLabel"),
+        gen_stub(22, "MC_uicSetLabelAlignment"),
+        gen_stub(23, "MC_uicSetTimeMask"),
+        gen_stub(24, "MC_uicSetTime"),
+        gen_stub(25, "MC_uicSetTimeLong"),
         uic::get_time.into_body(),
-        gen_stub(25, "MC_uicAddMenuItem"),
-        uic::get_menu_item.into_body(),
-        gen_stub(27, "MC_uicRemoveMenuItem"),
-        gen_stub(28, "MC_uicSetActiveMenuItem"),
-        gen_stub(29, "MC_uicGetActiveMenuItem"),
+        gen_stub(27, "MC_uicAddMenuItem"),
+        gen_stub(28, "MC_uicGetMenuItem"),
+        gen_stub(29, "MC_uicRemoveMenuItem"),
+        gen_stub(30, "MC_uicSetActiveMenuItem"),
+        gen_stub(31, "MC_uicGetActiveMenuItem"),
         uic::insert_text.into_body(),
-        gen_stub(31, "MC_uicDeleteText"),
-        gen_stub(32, "MC_uicGetMaxTextSize"),
+        uic::delete_text.into_body(),
+        uic::get_max_text_size.into_body(),
         uic::set_max_text_size.into_body(),
-        gen_stub(34, "MC_uicGetTextSize"),
-        gen_stub(35, "MC_uicGetText"),
-        gen_stub(36, "MC_uicAddListItem"),
-        gen_stub(37, "MC_uicGetListItem"),
-        gen_stub(38, "MC_uicRemoveListItem"),
-        gen_stub(39, "MC_uicSetActiveListItem"),
-        gen_stub(40, "MC_uicGetActiveListItem"),
-        gen_stub(41, "OEMC_uicGetCursorPosition"),
-        gen_stub(42, "OEMC_uicSetCursorPosition"),
-        gen_stub(43, "OEMC_uicSetLineGap"),
-        gen_stub(44, "OEMC_uicGetLineGap"),
+        uic::get_text_size.into_body(),
+        uic::get_text.into_body(),
+        gen_stub(38, "MC_uicAddListItem"),
+        gen_stub(39, "MC_uicGetListItem"),
+        gen_stub(40, "MC_uicRemoveListItem"),
+        gen_stub(41, "MC_uicSetActiveListItem"),
+        gen_stub(42, "MC_uicGetActiveListItem"),
+        uic::get_cursor_position.into_body(),
+        uic::set_cursor_position.into_body(),
+        gen_stub(45, "OEMC_uicSetLineGap"),
+        gen_stub(46, "OEMC_uicGetLineGap"),
     ]
 }
 
@@ -297,6 +299,21 @@ pub fn get_media_method_table() -> Vec<WIPICMethodBody> {
     ]
 }
 
+async fn net_reserved1(_: &mut dyn WIPICContext, fd: i32, address: u32, port: u32, a3: u32, cb: u32, param: u32) -> Result<i32> {
+    tracing::warn!("stub MC_netReserved1({fd}, {address:#x}, {port}, {a3:#x}, {cb:#x}, {param:#x})");
+    Ok(-1)
+}
+
+async fn net_reserved2(_: &mut dyn WIPICContext, fd: i32, buffer: u32, length: i32) -> Result<i32> {
+    tracing::warn!("stub MC_netReserved2({fd}, {buffer:#x}, {length})");
+    Ok(-1)
+}
+
+async fn net_reserved3(_: &mut dyn WIPICContext, fd: i32, buffer: u32, length: i32) -> Result<i32> {
+    tracing::warn!("stub MC_netReserved3({fd}, {buffer:#x}, {length})");
+    Ok(-1)
+}
+
 pub fn get_net_method_table() -> Vec<WIPICMethodBody> {
     vec![
         net::connect.into_body(),
@@ -329,6 +346,9 @@ pub fn get_net_method_table() -> Vec<WIPICMethodBody> {
         gen_stub(27, "MC_netHttpGetType"),
         gen_stub(28, "MC_netHttpGetEncoding"),
         gen_stub(29, "MC_netHttpClose"),
+        net_reserved1.into_body(),
+        net_reserved2.into_body(),
+        net_reserved3.into_body(),
     ]
 }
 
@@ -348,6 +368,23 @@ pub fn get_im_method_table() -> Vec<WIPICMethodBody> {
         im::get_current_mode.into_body(),
         im::get_support_mode_count.into_body(),
         im::get_supported_modes.into_body(),
+    ]
+}
+
+pub fn get_plugin_method_table() -> Vec<WIPICMethodBody> {
+    let mut table = get_stub_method_table(5);
+    table[18] = plugin::unk18.into_body();
+    table[19] = plugin::unk19.into_body();
+
+    table
+}
+
+pub fn get_user_memory_method_table() -> Vec<WIPICMethodBody> {
+    vec![
+        user_memory::reset.into_body(),
+        user_memory::alloc.into_body(),
+        gen_stub(2, "MXUserMemInterf"),
+        gen_stub(3, "MXUserMemInterf"),
     ]
 }
 
@@ -406,7 +443,7 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
             WIPICKernelMethodId::Reserved1 => None,
             WIPICKernelMethodId::Reserved2 => Some(gen_stub(34, "MC_knlReserved2")),
             WIPICKernelMethodId::Reserved3 => Some(gen_stub(35, "MC_knlReserved3")),
-            WIPICKernelMethodId::Reserved4 => Some(gen_stub(36, "MC_knlReserved4")),
+            WIPICKernelMethodId::Reserved4 => None,
             WIPICKernelMethodId::Reserved5 => Some(gen_stub(37, "MC_knlReserved5")),
             WIPICKernelMethodId::Reserved6 => Some(gen_stub(38, "MC_knlReserved6")),
             WIPICKernelMethodId::Reserved7 => Some(gen_stub(39, "MC_knlReserved7")),
@@ -436,6 +473,7 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
             WIPICKernelMethodId::GetPlatformVersion => Some(gen_stub(63, "OEMC_knlGetPlatformVersion")),
             WIPICKernelMethodId::GetToken => Some(gen_stub(64, "OEMC_knlGetToken")),
         },
+        WIPICTableId::UserMemory => get_user_memory_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Util => get_util_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Misc => get_misc_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Graphics => match WIPICGraphicsMethodId::try_from(function_id).ok()? {
@@ -504,7 +542,7 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
         // Table 5 is the record database (the specification's MC_db* section in its own order:
         // open, close, delete, insert, select, update, delete-record, list, then the count, the
         // record size and, at 12, what titles read as the storage still available).
-        WIPICTableId::Interface4 => match function_id {
+        WIPICTableId::Database => match function_id {
             0 => Some(database::open_record_database_ktf.into_body()),
             1 => Some(database::close_database.into_body()),
             2 => Some(database::delete_database.into_body()),
@@ -519,13 +557,7 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
             8 | 9 => Some(gen_unk_stub(5, function_id as u32)),
             _ => None,
         },
-        WIPICTableId::Interface5 => {
-            if function_id < 64 {
-                Some(gen_stub(5, "stub"))
-            } else {
-                None
-            }
-        }
+        WIPICTableId::Interface5 => get_plugin_method_table().into_iter().nth(function_id as usize),
         WIPICTableId::Fs => match WIPICFsMethodId::try_from(function_id).ok()? {
             WIPICFsMethodId::Open => Some(fs::open.into_body()),
             WIPICFsMethodId::Read => Some(fs::read.into_body()),
@@ -591,11 +623,5 @@ pub fn get_method_body(table_id: WIPICTableId, function_id: u16) -> Option<WIPIC
                 None
             }
         }
-        WIPICTableId::UserMemory => match function_id {
-            0 => Some(user_memory::create.into_body()),
-            1 => Some(user_memory::alloc.into_body()),
-            2 => Some(user_memory::free.into_body()),
-            _ => None,
-        },
     }
 }

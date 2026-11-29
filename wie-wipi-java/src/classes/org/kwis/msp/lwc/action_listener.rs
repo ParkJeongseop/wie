@@ -1,26 +1,24 @@
-use alloc::vec;
+use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
+use jvm_class_proto::{java_class, java_methods};
+use rustjava_runtime::classes::java::lang::Object;
 
-use jvm_class_proto::JavaMethodProto;
-use jvm_types::{ClassAccessFlags, MethodAccessFlags};
-use wie_jvm_support::WieJavaClassProto;
+use wie_jvm_support::WieJvmContext;
+
+use crate::classes::org::kwis::msp::lwc::Component;
 
 // interface org.kwis.msp.lwc.ActionListener
+#[java_class(name = "org/kwis/msp/lwc/ActionListener", interface)]
 pub struct ActionListener;
 
+#[java_methods]
 impl ActionListener {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "org/kwis/msp/lwc/ActionListener",
-            parent_class: None,
-            interfaces: vec![],
-            // void action(Component cmp, Object o)
-            methods: vec![JavaMethodProto::new_abstract(
-                "action",
-                "(Lorg/kwis/msp/lwc/Component;Ljava/lang/Object;)V",
-                MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT,
-            )],
-            fields: vec![],
-            access_flags: ClassAccessFlags::INTERFACE,
-        }
-    }
+    // void action(Component cmp, Object o)
+    #[method(public)]
+    async fn action(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        component: ClassInstanceRef<Component>,
+        object: ClassInstanceRef<Object>,
+    ) -> JvmResult<()>;
 }

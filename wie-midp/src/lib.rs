@@ -5,7 +5,7 @@ pub mod classes;
 
 use wie_jvm_support::WieJavaClassProto;
 
-pub fn get_protos() -> [WieJavaClassProto; 58] {
+pub fn get_protos() -> [WieJavaClassProto; 63] {
     [
         classes::javax::microedition::io::Connection::as_proto(),
         classes::javax::microedition::io::ConnectionNotFoundException::as_proto(),
@@ -33,19 +33,24 @@ pub fn get_protos() -> [WieJavaClassProto; 58] {
         classes::javax::microedition::lcdui::Item::as_proto(),
         classes::javax::microedition::lcdui::ItemCommandListener::as_proto(),
         classes::javax::microedition::lcdui::ItemStateListener::as_proto(),
+        classes::javax::microedition::lcdui::List::as_proto(),
         classes::javax::microedition::lcdui::Screen::as_proto(),
         classes::javax::microedition::lcdui::StringItem::as_proto(),
         classes::javax::microedition::lcdui::TextBox::as_proto(),
         classes::javax::microedition::lcdui::TextField::as_proto(),
         classes::javax::microedition::lcdui::Ticker::as_proto(),
         classes::javax::microedition::lcdui::game::GameCanvas::as_proto(),
+        classes::javax::microedition::lcdui::game::Layer::as_proto(),
+        classes::javax::microedition::lcdui::game::LayerManager::as_proto(),
+        classes::javax::microedition::lcdui::game::Sprite::as_proto(),
+        classes::javax::microedition::lcdui::game::TiledLayer::as_proto(),
         classes::javax::microedition::media::Control::as_proto(),
         classes::javax::microedition::media::Controllable::as_proto(),
         classes::javax::microedition::media::Manager::as_proto(),
         classes::javax::microedition::media::MediaException::as_proto(),
         classes::javax::microedition::media::Player::as_proto(),
+        classes::javax::microedition::media::control::VolumeControl::as_proto(),
         classes::javax::microedition::media::PlayerListener::as_proto(),
-        classes::javax::microedition::media::VolumeControl::as_proto(),
         classes::javax::microedition::midlet::MIDlet::as_proto(),
         classes::javax::microedition::midlet::MIDletStateChangeException::as_proto(),
         classes::javax::microedition::rms::InvalidRecordIDException::as_proto(),
@@ -62,7 +67,7 @@ pub fn get_protos() -> [WieJavaClassProto; 58] {
         classes::net::wie::EventQueue::as_proto(),
         classes::net::wie::ItemStateEvent::as_proto(),
         classes::net::wie::Launcher::as_proto(),
-        classes::net::wie::RecordEnumerationImpl::as_proto(),
+        classes::net::wie::RecordEnumeration::as_proto(),
         classes::net::wie::SmafPlayer::as_proto(),
         classes::net::wie::WieError::as_proto(),
     ]

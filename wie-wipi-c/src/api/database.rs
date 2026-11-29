@@ -134,7 +134,7 @@ async fn open_database_impl(context: &mut dyn WIPICContext, ptr_name: WIPICWord,
     } else if mode != 1 {
         // Only a read-only open (1) cannot create: the file exists from the moment any other open
         // returns, so a stat or a second open made before the first write finds it.
-        system.platform().database_repository().open(&name, &pid).await;
+        system.platform().database_repository().create(&name, &pid).await;
         Vec::new()
     } else {
         Vec::new()
@@ -622,7 +622,7 @@ pub async fn open_record_database_ktf(context: &mut dyn WIPICContext, ptr_name: 
         if create == 0 {
             return Ok(-12); // M_E_NOENT
         }
-        system.platform().database_repository().open(&name, &pid).await;
+        system.platform().database_repository().create(&name, &pid).await;
     }
 
     let mut handle = DatabaseHandle {
@@ -717,6 +717,7 @@ pub async fn rename_or_list_ktf(context: &mut dyn WIPICContext, a0: WIPICWord, a
     }
 
     let source = system.platform().database_repository().open(&old, &pid).await;
+    system.platform().database_repository().create(&new, &pid).await;
     let mut target = system.platform().database_repository().open(&new, &pid).await;
     for id in target.get_record_ids().await {
         target.delete(id).await;
@@ -742,7 +743,7 @@ pub async fn make_directory_ktf(context: &mut dyn WIPICContext, ptr_name: WIPICW
 
     let system = context.system();
     let pid = system.pid().to_owned();
-    system.platform().database_repository().open(&directory_marker(&name), &pid).await;
+    system.platform().database_repository().create(&directory_marker(&name), &pid).await;
 
     Ok(0)
 }

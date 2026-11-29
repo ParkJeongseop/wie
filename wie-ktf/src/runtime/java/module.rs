@@ -30,13 +30,9 @@ use core::mem::{offset_of, size_of};
 use bytemuck::{Pod, Zeroable};
 use jvm::{ClassInstance, JavaError, Jvm, Result as JvmResult};
 use jvm_types::{FieldAccessFlags, MethodAccessFlags};
-use wipi_types::ktf::{
-    InitParam2,
-    java::{
-        JavaClass as RawJavaClass, JavaClassDescriptor as RawJavaClassDescriptor, JavaClassInstance as RawJavaClassInstance,
-        JavaFieldDefinition as RawJavaField, JavaMethodDefinition as RawJavaMethod,
-        JavaMethodExceptionTableEntry as RawJavaMethodExceptionTableEntry,
-    },
+use wipi_types::ktf::java::{
+    JavaClass as RawJavaClass, JavaClassDescriptor as RawJavaClassDescriptor, JavaClassInstance as RawJavaClassInstance,
+    JavaFieldDefinition as RawJavaField, JavaMethodDefinition as RawJavaMethod, JavaMethodExceptionTableEntry as RawJavaMethodExceptionTableEntry,
 };
 
 use wie_core_arm::{Allocator, ArmCore, EmulatedFunction, SvcId};
@@ -46,7 +42,7 @@ use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, read_null_te
 use crate::runtime::{
     SVC_CATEGORY_MODULE,
     java::{
-        interface::{find_java_method, java_array_new, java_check_type, java_class_load, java_new, java_throw, java_throw_object},
+        interface::{find_java_method, java_array_new, java_class_load, java_is_instance, java_new, java_throw, java_throw_instance},
         jvm_support::{
             JavaClassDefinition, JavaClassInstance, JavaMethod, JavaMethodResult, JavaVtable, KtfJvmSupport, KtfJvmSupportContext,
             SUPPORT_CONTEXT_BASE,
@@ -145,7 +141,11 @@ pub async fn load_module(core: &mut ArmCore, jvm: &Jvm, segment: u32, image_end:
         write_generic(core, ptr_routines + (index * size_of::<u32>()) as u32, routine)?;
     }
 
+    // An object header holds its class as an offset from the class base, which the module's own
+    // dispatch shifts back unsigned: every class, the module's in its image among them, has to lie
+    // above the base. The segment is below every class the module or the platform defines.
     let mut support: KtfJvmSupportContext = read_generic(core, SUPPORT_CONTEXT_BASE)?;
+    support.ptr_class_base = segment;
     support.ptr_module_thread_cell = segment + THREAD_CELL;
     write_generic(core, SUPPORT_CONTEXT_BASE, support)?;
     write_generic(core, segment + THREAD_CELL, support.ptr_current_jvm_thread_context)?;
@@ -211,7 +211,7 @@ async fn intern_constant(core: &mut ArmCore, jvm: &Jvm, ptr: u32, segment: u32, 
     core.read_bytes(ptr_chars + 8 + offset * 2, &mut bytes)?;
     let chars = bytes.chunks(2).map(|x| u16::from_le_bytes([x[0], x[1]])).collect::<Vec<_>>();
 
-    match jvm.intern_string(&String::from_utf16_lossy(&chars)).await {
+    match jvm.intern_string(&chars).await {
         Ok(string) => Ok(Some(KtfJvmSupport::class_instance_raw(&string))),
         Err(x) => Err(JvmSupport::to_wie_err(jvm, x).await),
     }
@@ -386,7 +386,7 @@ pub fn enter_call(core: &mut ArmCore) -> Result<Option<ModuleCall>> {
     let mut thread = saved;
     thread.ptr_handler = 0;
     thread.platform_sp = (sp - ((sp - stack_base) / 2).min(PLATFORM_STACK_RESERVE)) & !7;
-    thread.ptr_dispatch_base = support.ptr_vtables_base - offset_of!(InitParam2, ptr_java_vtables) as u32;
+    thread.ptr_dispatch_base = support.ptr_class_base;
     write_generic(core, ptr_thread_context, thread)?;
 
     let fp = context.fp;
@@ -497,7 +497,7 @@ async fn handle_module_svc(core: &mut ArmCore, jvm: &mut Jvm, id: SvcId) -> Resu
 
     Ok(match ModuleSvcId::try_from(id)? {
         ModuleSvcId::Throw => EmulatedFunction::call(&java_throw, core, jvm).await?,
-        ModuleSvcId::ThrowObject => EmulatedFunction::call(&java_throw_object, core, jvm).await?,
+        ModuleSvcId::ThrowObject => EmulatedFunction::call(&java_throw_instance, core, jvm).await?,
         ModuleSvcId::New => word(EmulatedFunction::call(&java_new, core, jvm).await?),
         ModuleSvcId::ArrayNew => word(EmulatedFunction::call(&array_new, core, jvm).await?),
         ModuleSvcId::ClassLoad => word(EmulatedFunction::call(&java_class_load, core, jvm).await?),
@@ -561,7 +561,7 @@ async fn check_type(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32, ptr_objec
         return Ok(1);
     }
 
-    java_check_type(core, jvm, ptr_class, ptr_object, 0).await
+    java_is_instance(core, jvm, ptr_class, ptr_object).await
 }
 
 async fn find_field(core: &mut ArmCore, _: &mut Jvm, ptr_class: u32, ptr_name: u32) -> Result<u32> {
@@ -602,21 +602,13 @@ async fn initialize_class(core: &mut ArmCore, jvm: &mut Jvm, ptr_class: u32) -> 
     Ok(JavaMethodResult::new(Vec::new(), None))
 }
 
-/// A method by name from a class, or from the vtable of a dispatch base (an object's vtable slot in
-/// the JVM context); zero when there is none, which the module throws for.
+/// A method by name from a class (a virtual call names the receiver's class, found from the object
+/// header and the class base); zero when there is none, which the module throws for.
 async fn find_method(core: &mut ArmCore, _: &mut Jvm, ptr_class: u32, ptr_name: u32) -> Result<u32> {
     let name = KtfJvmSupport::read_name(core, ptr_name)?;
     tracing::debug!("module_find_method({ptr_class:#x}, {name})");
 
-    let first_word: u32 = read_generic(core, ptr_class)?;
-    let method = if first_word == ptr_class + 4 {
-        find_java_method(&JavaClassDefinition::from_raw(ptr_class, core), name.name(), name.descriptor()).await?
-    } else {
-        let ptr_vtable: u32 = read_generic(core, ptr_class + offset_of!(InitParam2, ptr_java_vtables) as u32)?;
-        JavaVtable::from_raw(core, ptr_vtable).find_method(name.name(), name.descriptor())?
-    };
-
-    match method {
+    match find_java_method(&JavaClassDefinition::from_raw(ptr_class, core), name.name(), name.descriptor()).await? {
         Some(method) => Ok(method.ptr_raw),
         None => {
             tracing::warn!("Method {name} not found from {ptr_class:#x}");

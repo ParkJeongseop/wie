@@ -1,47 +1,74 @@
-use wipi_types::wipic::WIPICWord;
+use bytemuck::{Pod, Zeroable};
 
 use wie_util::{Result, read_generic, write_generic};
 use wie_wipi_c::WIPICContext;
 
-// The user-memory library `MC_knlGetDLLInterface("MXUserMemInterf")` hands out: a title gives it a
-// buffer of its own and cuts that buffer into blocks, so the library never owns memory. Its
-// bookkeeping lives in the buffer: the first word is the buffer's size and the second the offset of
-// the next free byte, and blocks are cut from the rest in order. Blocks are not handed out again
-// after a free; the one caller (액션히어로3D) allocates its set once at startup.
-
-const HEADER_SIZE: u32 = 8;
-
-/// `create(pool, size)`.
-pub async fn create(context: &mut dyn WIPICContext, pool: WIPICWord, size: WIPICWord) -> Result<i32> {
-    tracing::debug!("MXUserMem create({pool:#x}, {size:#x})");
-
-    write_generic(context, pool, size)?;
-    write_generic(context, pool + 4, HEADER_SIZE)?;
-
-    Ok(0)
+// The interface only receives the caller's buffer, so the arena state lives at its start.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Pool {
+    next: u32,
+    end: u32,
 }
 
-/// `alloc(pool, size)`: a block of the pool, or null when it is full.
-pub async fn alloc(context: &mut dyn WIPICContext, pool: WIPICWord, size: WIPICWord) -> Result<WIPICWord> {
-    let total: u32 = read_generic(context, pool)?;
-    let next: u32 = read_generic(context, pool + 4)?;
-    let size = size.saturating_add(3) & !3;
+pub async fn reset(context: &mut dyn WIPICContext, base: u32, size: u32) -> Result<()> {
+    tracing::debug!("MXUserMemInterf[0]({base:#x}, {size})");
 
-    let block = match next.checked_add(size) {
-        Some(end) if end <= total => {
-            write_generic(context, pool + 4, end)?;
-            pool + next
-        }
-        _ => 0,
-    };
-    tracing::debug!("MXUserMem alloc({pool:#x}, {size:#x}) = {block:#x}");
-
-    Ok(block)
+    write_generic(
+        context,
+        base,
+        Pool {
+            next: base + size_of::<Pool>() as u32,
+            end: base + size,
+        },
+    )
 }
 
-/// `free(pool, block)`.
-pub async fn free(_context: &mut dyn WIPICContext, pool: WIPICWord, block: WIPICWord) -> Result<i32> {
-    tracing::debug!("MXUserMem free({pool:#x}, {block:#x})");
+pub async fn alloc(context: &mut dyn WIPICContext, base: u32, size: u32) -> Result<u32> {
+    tracing::debug!("MXUserMemInterf[1]({base:#x}, {size})");
 
-    Ok(0)
+    let mut pool: Pool = read_generic(context, base)?;
+    let start = pool.next.next_multiple_of(align_of::<u32>() as u32);
+    if size > pool.end.saturating_sub(start) {
+        return Ok(0);
+    }
+    pool.next = start + size;
+    write_generic(context, base, pool)?;
+
+    Ok(start)
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::boxed::Box;
+
+    use test_utils::{TestPlatform, run_jvm_test_with_system};
+    use wie_backend::Options;
+    use wie_core_arm::{Allocator, ArmCore};
+    use wie_util::Result;
+    use wie_wipi_c::WIPICContext;
+
+    use super::{alloc, reset};
+    use crate::runtime::wipi_c::context::KtfWIPICContext;
+
+    #[test]
+    fn arena_allocates_aligned_blocks_until_reset() -> Result<()> {
+        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
+            let mut core = ArmCore::new(Options::default()).unwrap();
+            Allocator::init(&mut core).unwrap();
+            let mut context = KtfWIPICContext::new(core, system, jvm);
+
+            let base = context.alloc_raw(32).unwrap();
+            reset(&mut context, base, 32).await.unwrap();
+            let first = alloc(&mut context, base, 3).await.unwrap();
+            assert!((base..base + 32).contains(&first));
+            let second = alloc(&mut context, base, 1).await.unwrap();
+            assert_eq!(second, first + 4);
+            assert_eq!(alloc(&mut context, base, 32).await.unwrap(), 0);
+            reset(&mut context, base, 32).await.unwrap();
+            assert_eq!(alloc(&mut context, base, 3).await.unwrap(), first);
+
+            Ok(())
+        })
+    }
 }

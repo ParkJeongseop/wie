@@ -9,7 +9,8 @@ use core::{
     mem::size_of,
 };
 
-use jvm::{ArrayClassDefinition, ClassInstance, JavaType, Jvm, Result as JvmResult};
+use jvm::{ArrayClassDefinition, ClassInstance, Jvm, Result as JvmResult};
+use jvm_types::JavaType;
 use wipi_types::ktf::java::{JavaClass as RawJavaClass, JavaClassDescriptor as RawJavaClassDescriptor};
 
 use wie_core_arm::{Allocator, ArmCore};
@@ -36,11 +37,17 @@ impl JavaArrayClassDefinition {
         let java_lang_object = jvm.resolve_class("java/lang/Object").await.unwrap();
         let java_lang_object_raw = KtfJvmSupport::class_definition_raw(&*java_lang_object.definition)?;
 
-        let ptr_raw = Allocator::alloc(core, size_of::<RawJavaClass>() as u32)?;
+        let java_lang_object_class: RawJavaClass = read_generic(core, java_lang_object_raw)?;
+
+        let ptr_raw = KtfJvmSupport::alloc_class(core)?;
 
         let element_type_name = &name[1..];
         let element_type_raw = if element_type_name.starts_with('L') {
             let class = jvm.resolve_class(&element_type_name[1..element_type_name.len() - 1]).await.unwrap();
+
+            Some(KtfJvmSupport::class_definition_raw(&*class.definition)?)
+        } else if element_type_name.starts_with('[') {
+            let class = jvm.resolve_class(element_type_name).await.unwrap();
 
             Some(KtfJvmSupport::class_definition_raw(&*class.definition)?)
         } else {
@@ -72,7 +79,6 @@ impl JavaArrayClassDefinition {
 
         // An array dispatches through java/lang/Object's vtable: a title calling `hashCode` or `clone` on
         // one (박정석_영웅탄생) resolves the slot through the object header, and a zero vtable faulted.
-        let object: RawJavaClass = read_generic(core, java_lang_object_raw)?;
         write_generic(
             core,
             ptr_raw,
@@ -80,8 +86,8 @@ impl JavaArrayClassDefinition {
                 ptr_next: ptr_raw + 4,
                 unk1: 0,
                 ptr_descriptor,
-                ptr_vtable: object.ptr_vtable,
-                vtable_count: object.vtable_count,
+                ptr_vtable: java_lang_object_class.ptr_vtable,
+                vtable_count: java_lang_object_class.vtable_count,
                 unk_flag: 8,
             },
         )?;

@@ -1,47 +1,24 @@
-use alloc::vec;
-
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 // class com.sun.midp.lcdui.InputMethodHandler
 //
 // The reference implementation's input-method switch, which the SK-VM left reachable: a title reads
 // the current mode to draw its indicator and sets the one it wants. The mode is a number the title
 // chooses and reads back; nothing else interprets it.
-pub struct InputMethodHandler;
+#[java_class(name = "com/sun/midp/lcdui/InputMethodHandler", public)]
+pub struct InputMethodHandler {
+    #[field(private, static)]
+    handler: ClassInstanceRef<Self>,
+    #[field(private)]
+    mode: i32,
+}
 
+#[java_methods]
 impl InputMethodHandler {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "com/sun/midp/lcdui/InputMethodHandler",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PRIVATE),
-                JavaMethodProto::new(
-                    "getInputMethodHandler",
-                    "()Lcom/sun/midp/lcdui/InputMethodHandler;",
-                    Self::get_input_method_handler,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new("getInputMode", "()I", Self::get_input_mode, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("switchInputMode", "(I)V", Self::switch_input_mode, MethodAccessFlags::PUBLIC),
-            ],
-            fields: vec![
-                JavaFieldProto::new(
-                    "handler",
-                    "Lcom/sun/midp/lcdui/InputMethodHandler;",
-                    FieldAccessFlags::PRIVATE | FieldAccessFlags::STATIC,
-                ),
-                JavaFieldProto::new("mode", "I", FieldAccessFlags::PRIVATE),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(constructor, private)]
     async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.sun.midp.lcdui.InputMethodHandler::<init>({this:?})");
 
@@ -49,6 +26,7 @@ impl InputMethodHandler {
         jvm.put_field(&mut this, "com/sun/midp/lcdui/InputMethodHandler", "mode", "I", 1).await
     }
 
+    #[method(public, static)]
     async fn get_input_method_handler(jvm: &Jvm, _context: &mut WieJvmContext) -> JvmResult<ClassInstanceRef<Self>> {
         tracing::debug!("com.sun.midp.lcdui.InputMethodHandler::getInputMethodHandler()");
 
@@ -75,12 +53,14 @@ impl InputMethodHandler {
         Ok(handler)
     }
 
+    #[method(public)]
     async fn get_input_mode(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("com.sun.midp.lcdui.InputMethodHandler::getInputMode({this:?})");
 
         jvm.get_field(&this, "com/sun/midp/lcdui/InputMethodHandler", "mode", "I").await
     }
 
+    #[method(public)]
     async fn switch_input_mode(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, mode: i32) -> JvmResult<()> {
         tracing::debug!("com.sun.midp.lcdui.InputMethodHandler::switchInputMode({this:?}, {mode})");
 

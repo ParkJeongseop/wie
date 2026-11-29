@@ -1,21 +1,14 @@
-use alloc::vec;
-
-use jvm_types::ClassAccessFlags;
-
-use wie_jvm_support::WieJavaClassProto;
+use jvm_class_proto::{java_class, java_methods};
 
 // interface javax.microedition.io.StreamConnection
+#[java_class(
+    name = "javax/microedition/io/StreamConnection",
+    implements("javax/microedition/io/InputConnection", "javax/microedition/io/OutputConnection"),
+    public,
+    interface,
+    abstract
+)]
 pub struct StreamConnection;
 
-impl StreamConnection {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "javax/microedition/io/StreamConnection",
-            parent_class: None,
-            interfaces: vec!["javax/microedition/io/InputConnection", "javax/microedition/io/OutputConnection"],
-            methods: vec![],
-            fields: vec![],
-            access_flags: ClassAccessFlags::PUBLIC | ClassAccessFlags::INTERFACE | ClassAccessFlags::ABSTRACT,
-        }
-    }
-}
+#[java_methods]
+impl StreamConnection {}

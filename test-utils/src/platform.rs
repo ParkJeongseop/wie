@@ -1,5 +1,6 @@
 use alloc::{
     boxed::Box,
+    format,
     string::{String, ToString},
     sync::Arc,
     vec::Vec,
@@ -47,6 +48,7 @@ pub struct TestPlatform {
     db: Arc<MemoryDatabaseRepository>,
     font: Font,
     clock: Option<TestClock>,
+    text_input: Option<String>,
 }
 
 impl Default for TestPlatform {
@@ -65,6 +67,7 @@ impl TestPlatform {
             db: Arc::new(MemoryDatabaseRepository::default()),
             font: Font::try_from_static(include_bytes!("../../assets/neodgm.ttf")).unwrap(),
             clock: None,
+            text_input: None,
         }
     }
 
@@ -80,6 +83,7 @@ impl TestPlatform {
             db: Arc::new(MemoryDatabaseRepository::default()),
             font: Font::try_from_static(include_bytes!("../../assets/neodgm.ttf")).unwrap(),
             clock: None,
+            text_input: None,
         }
     }
 
@@ -92,17 +96,21 @@ impl TestPlatform {
             db: Arc::new(MemoryDatabaseRepository::default()),
             font: Font::try_from_static(include_bytes!("../../assets/neodgm.ttf")).unwrap(),
             clock: Some(clock),
+            text_input: None,
         }
     }
 
-    pub fn with_audio_handler<T>(audio_handler: T) -> Self
+    pub fn with_audio_handler<T>(mut self, audio_handler: T) -> Self
     where
         T: Fn(AudioCommand) + Sync + Send + 'static,
     {
-        Self {
-            audio_handler: Some(Arc::new(audio_handler)),
-            ..Self::new()
-        }
+        self.audio_handler = Some(Arc::new(audio_handler));
+        self
+    }
+
+    pub fn with_text_input(mut self, text: &str) -> Self {
+        self.text_input = Some(text.to_string());
+        self
     }
 
     pub fn with_paint_handler<T>(paint_handler: T) -> Self
@@ -119,6 +127,7 @@ impl TestPlatform {
     }
 }
 
+#[async_trait::async_trait]
 impl Platform for TestPlatform {
     fn font(&self) -> &Font {
         &self.font
@@ -164,6 +173,11 @@ impl Platform for TestPlatform {
     }
 
     fn vibrate(&self, _duration_ms: u64, _intensity: u8) {}
+
+    async fn text_input(&self, initial: &str) -> Option<String> {
+        // The simulated user types after the prefilled text.
+        self.text_input.as_ref().map(|typed| format!("{initial}{typed}"))
+    }
 }
 
 type DatabaseKey = (String, String);
@@ -176,12 +190,14 @@ struct MemoryDatabaseRepository {
 
 #[async_trait::async_trait]
 impl DatabaseRepository for MemoryDatabaseRepository {
+    async fn create(&self, name: &str, app_id: &str) {
+        self.store.lock().entry((app_id.to_string(), name.to_string())).or_default();
+    }
+
     async fn open(&self, name: &str, app_id: &str) -> Box<dyn Database> {
-        let key = (app_id.to_string(), name.to_string());
-        self.store.lock().entry(key.clone()).or_default();
         Box::new(MemoryDatabase {
             store: self.store.clone(),
-            key,
+            key: (app_id.to_string(), name.to_string()),
         })
     }
 

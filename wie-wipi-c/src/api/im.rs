@@ -1,8 +1,15 @@
+use alloc::vec::Vec;
+
+use wie_backend::{Event, KeyCode};
 use wie_util::{Result, read_generic, write_generic, write_null_terminated_table};
 
 use wipi_types::wipic::WIPICWord;
 
-use crate::{context::WIPICContext, globals::INPUT_MODES_PTR};
+use crate::{
+    api::uic,
+    context::WIPICContext,
+    globals::{INPUT_MODES_PTR, UIC_INPUT_COMPONENT},
+};
 
 const INPUT_MODES: [&[u8]; 4] = [b"EN/L\0", b"EN/S\0", b"KO\0", b"N123\0"];
 
@@ -53,33 +60,86 @@ pub async fn handle_input(
     ptr_composing: WIPICWord,
     ptr_composing_size: WIPICWord,
 ) -> Result<i32> {
-    tracing::warn!(
-        "stub MC_imHandleInput({key:#x}, {event_type}, {ptr_committed:#x}, {ptr_committed_size:#x}, {ptr_composing:#x}, {ptr_composing_size:#x})"
+    tracing::debug!(
+        "MC_imHandleInput({key:#x}, {event_type}, {ptr_committed:#x}, {ptr_committed_size:#x}, {ptr_composing:#x}, {ptr_composing_size:#x})"
     );
 
-    let capacity: i32 = read_generic(context, ptr_committed_size)?;
-    // shortcut: numeric key presses commit a placeholder until text input is implemented.
-    let size = if event_type == 2 && (u32::from(b'0')..=u32::from(b'9')).contains(&key) {
-        capacity.clamp(0, 4)
-    } else {
-        0
-    };
-    if size > 0 {
-        context.write_bytes(ptr_committed, &b"temp"[..size as usize])?;
-    }
-    write_generic(context, ptr_committed_size, size)?;
+    write_generic(context, ptr_committed_size, 0i32)?;
     write_generic(context, ptr_composing_size, 0i32)?;
+    let component: u32 = read_generic(context, UIC_INPUT_COMPONENT)?;
+    if component != 0 {
+        if component != u32::MAX {
+            write_generic(context, UIC_INPUT_COMPONENT, 0u32)?;
+            uic::edit_text(context, component).await?;
+        }
+        return Ok(0);
+    }
+    // This key only prompts the application to request the next character.
+    const TEXT_INPUT_KEY: KeyCode = KeyCode::NUM2;
 
-    Ok(i32::from(size > 0))
+    // KTF and LGT deliver presses as 2 and 502. Host edits leave no composing character to flush.
+    if !matches!(event_type, 2 | 502) || !matches!(u8::try_from(key), Ok(b'#' | b'*' | b'0'..=b'9')) {
+        return Ok(0);
+    }
+
+    let continuation = context.system().dispatched_text().take();
+    let text = match continuation {
+        Some(text) => text,
+        None => {
+            let Some(text) = context.system().platform().text_input("").await else {
+                return Ok(0);
+            };
+            text
+        }
+    };
+    let mut committed = false;
+    let mut utf8 = [0; 4];
+    for (offset, character) in text.char_indices().filter(|&(_, ch)| ch != '\0') {
+        let (bytes, _, unmappable) = encoding_rs::EUC_KR.encode(character.encode_utf8(&mut utf8));
+        if unmappable {
+            continue;
+        }
+        if committed {
+            context.system().event_queue().push(Event::TextInput {
+                key: TEXT_INPUT_KEY,
+                text: text[offset..].into(),
+            });
+            break;
+        }
+        context.write_bytes(ptr_committed, &bytes)?;
+        write_generic(context, ptr_committed_size, bytes.len() as i32)?;
+        committed = true;
+    }
+    Ok(i32::from(committed))
+}
+
+pub fn encode_input(text: &str, capacity: usize) -> Vec<u8> {
+    let mut committed = Vec::new();
+    let mut utf8 = [0; 4];
+    for character in text.chars().filter(|&character| character != '\0') {
+        let (encoded, _, unmappable) = encoding_rs::EUC_KR.encode(character.encode_utf8(&mut utf8));
+        if unmappable {
+            continue;
+        }
+        if committed.len() + encoded.len() > capacity {
+            break;
+        }
+        committed.extend_from_slice(&encoded);
+    }
+    committed
 }
 
 #[cfg(test)]
 mod tests {
-    use wie_util::{Result, read_null_terminated_string_bytes, read_null_terminated_table};
+    use alloc::boxed::Box;
+
+    use test_utils::TestPlatform;
+    use wie_backend::{DefaultTaskRunner, Event, KeyCode, System};
+    use wie_util::{Result, read_generic, read_null_terminated_string_bytes, read_null_terminated_table, write_generic};
 
     use crate::context::test::TestContext;
 
-    use super::{get_support_mode_count, get_supported_modes};
+    use super::{get_support_mode_count, get_supported_modes, handle_input};
 
     #[futures_test::test]
     async fn input_mode_queries_reuse_valid_guest_strings() -> Result<()> {
@@ -94,6 +154,38 @@ mod tests {
             assert_eq!(read_null_terminated_string_bytes(&context, pointer)?, name);
         }
         assert_eq!(get_supported_modes(&mut context).await?, modes);
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn typing_commits_one_character_per_press() -> Result<()> {
+        let platform = TestPlatform::new().with_text_input("😀가a");
+        let system = System::new(Box::new(platform), "test-pid", "test-aid", DefaultTaskRunner);
+        let mut context = TestContext::with_system(system.clone());
+        for (key, event, expected) in [
+            (b'5', 2, b"\xb0\xa1".as_slice()),
+            (b'2', 502, b"a"),
+            (b'2', 3, b""),
+            (b'2', 4, b""),
+            (0x9d, 2, b""), // MH_IMA_FLUSH
+            (0xf0, 2, b""), // MH_KEY_CLEAR
+        ] {
+            write_generic(&mut context, 0x1000, [0xccccccccu32, 0, 0xcccccccc, 1])?;
+            let handled = handle_input(&mut context, key.into(), event, 0x1000, 0x1004, 0x1008, 0x100c).await?;
+            assert_eq!(handled, i32::from(!expected.is_empty()));
+            let bytes: [u8; 4] = read_generic(&context, 0x1000)?;
+            assert_eq!(&bytes[..expected.len()], expected);
+            assert_eq!(bytes[expected.len()], 0xcc);
+            assert_eq!(read_generic::<[u32; 3], _>(&context, 0x1004)?, [expected.len() as u32, 0xcccccccc, 0]);
+            if key == b'5' {
+                let Some(Event::TextInput { key: KeyCode::NUM2, text }) = system.event_queue().pop() else {
+                    panic!("expected a text continuation");
+                };
+                assert_eq!(text, "a");
+                *system.dispatched_text() = Some(text);
+            }
+        }
+        assert!(system.event_queue().pop().is_none());
         Ok(())
     }
 }

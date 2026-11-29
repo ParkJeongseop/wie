@@ -17,7 +17,7 @@ struct FileHandle {
 }
 
 const FILE_HANDLE_MAGIC: u32 = 0x46534648;
-const STORAGE_LIMIT: u64 = 1024 * 1024;
+const STORAGE_LIMIT: u64 = 16 * 1024 * 1024;
 const OPEN_READ_ONLY: i32 = 1;
 const OPEN_WRITE_ONLY: i32 = 2;
 const OPEN_WRITE_TRUNCATE: i32 = 4;
@@ -335,6 +335,7 @@ mod tests {
         context.write_bytes(0x1000, b"save\0").unwrap();
         context.write_bytes(0x2000, &[1, 2, 3, 4]).unwrap();
 
+        context.system().platform().database_repository().create("save", "test-pid").await;
         let mut database = context.system().platform().database_repository().open("save", "test-pid").await;
         assert!(database.set(1, &[9, 8]).await);
         assert_eq!(open(&mut context, 0x1000, 1, 1).await.unwrap(), -12);

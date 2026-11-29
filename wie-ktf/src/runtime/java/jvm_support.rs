@@ -17,15 +17,18 @@ use jvm_implementation::KtfJvmImplementation;
 use bytemuck::{Pod, Zeroable};
 
 use jvm::{ClassDefinition, ClassInstance, ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
-use rustjava_runtime::classes::java::util::{Enumeration, jar::JarEntry};
+use rustjava_runtime::classes::java::{
+    lang::String,
+    util::{Enumeration, jar::JarEntry},
+};
 
 use wie_backend::System;
-use wie_core_arm::{Allocator, ArmCore};
+use wie_core_arm::ArmCore;
 use wie_jvm_support::JvmSupport;
 use wie_midp::classes::javax::microedition::midlet::MIDlet;
-use wie_util::{Result, WieError, read_generic, read_null_terminated_table, write_generic};
+use wie_util::{Result, WieError, read_generic, write_generic};
 
-use wipi_types::ktf::InitParam2;
+use wipi_types::ktf::java::JavaClass as RawJavaClass;
 
 use self::{
     array_class_instance::JavaArrayClassInstance,
@@ -38,7 +41,7 @@ pub use self::{
     array_class_definition::JavaArrayClassDefinition,
     class_definition::JavaClassDefinition,
     class_instance::JavaClassInstance,
-    method::{JavaMethod, JavaMethodResult},
+    method::{JavaMethod, JavaMethodResult, JavaMethodRunResult},
     vtable::JavaVtable,
 };
 
@@ -47,7 +50,8 @@ pub type KtfJvmWord = u32;
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct KtfJvmThreadContext {
-    unk: [u32; 8],
+    unk: [u32; 7],
+    stack_limit: u32,
     current_java_exception_handler: u32,
     /// Nonzero once a native method body has stored its answer in `native_result`.
     native_result_type: u32,
@@ -60,7 +64,8 @@ pub struct KtfJvmThreadContext {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct KtfJvmSupportContext {
-    pub ptr_vtables_base: u32,
+    pub ptr_class_base: u32,
+    ptr_next_class: u32,
     pub ptr_current_jvm_thread_context: u32,
     /// Nonzero once native root tables are ready and callback-local references can be released.
     pub ptr_visit_gc_root: u32,
@@ -70,28 +75,35 @@ pub struct KtfJvmSupportContext {
 
 pub const SUPPORT_CONTEXT_BASE: u32 = 0x7fff0000;
 
+// Instance headers hold a signed 27-bit class offset from the class base,
+// so the base and host-defined classes are placed near the app image.
+const CLASS_AREA_BASE: u32 = 0x2000000;
+const CLASS_AREA_SIZE: u32 = 0x100000;
+
 pub struct KtfJvmSupport;
 
 impl KtfJvmSupport {
-    pub async fn init(core: &mut ArmCore, system: &mut System, jar_name: Option<&str>) -> Result<(Jvm, Box<dyn ClassInstance>)> {
-        let jvm_context = InitParam2 {
-            unk1: 0,
-            unk2: 0,
-            unk3: 0,
-            ptr_java_vtables: [0; 128],
-        };
-        let ptr_jvm_context = Allocator::alloc(core, size_of::<InitParam2>() as u32)?;
-        write_generic(core, ptr_jvm_context, jvm_context)?;
-
+    pub async fn init(
+        core: &mut ArmCore,
+        system: &System,
+        jar_name: Option<&str>,
+        properties: &[(&str, &str)],
+    ) -> Result<(Jvm, Box<dyn ClassInstance>)> {
+        core.map(CLASS_AREA_BASE, CLASS_AREA_SIZE)?;
         write_generic(
             core,
-            SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_vtables_base) as u32,
-            ptr_jvm_context + 12,
+            SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_class_base) as u32,
+            CLASS_AREA_BASE,
+        )?;
+        write_generic(
+            core,
+            SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_next_class) as u32,
+            CLASS_AREA_BASE,
         )?;
 
         let protos = [wie_wipi_java::get_protos().into(), wie_midp::get_protos().into()];
         let jvm_implementation = KtfJvmImplementation::new(core);
-        let jvm = JvmSupport::new_jvm(system, jar_name, Box::new(protos), &[], jvm_implementation.clone()).await?;
+        let jvm = JvmSupport::new_jvm(system, jar_name, Box::new(protos), properties, jvm_implementation.clone()).await?;
         register_java_interface_svc_handler(core, system, &jvm)?;
 
         let system_class_loader: Box<dyn ClassInstance> = jvm
@@ -130,7 +142,7 @@ impl KtfJvmSupport {
                 .invoke_virtual(&entries, "java/util/Enumeration", "nextElement", "()Ljava/lang/Object;", [])
                 .await
                 .unwrap();
-            let name = jvm
+            let name: ClassInstanceRef<String> = jvm
                 .invoke_virtual(&entry, "java/util/jar/JarEntry", "getName", "()Ljava/lang/String;", [])
                 .await
                 .unwrap();
@@ -164,7 +176,7 @@ impl KtfJvmSupport {
                 (
                     system_class_loader,
                     binary_name,
-                    ptr_jvm_context as i32,
+                    CLASS_AREA_BASE as i32,
                     (SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_current_jvm_thread_context) as u32) as i32,
                 ),
             )
@@ -219,23 +231,15 @@ impl KtfJvmSupport {
         }
     }
 
-    pub fn get_vtable_index(core: &mut ArmCore, class: &JavaClassDefinition) -> Result<u32> {
-        // TODO remove context
+    pub fn alloc_class(core: &mut ArmCore) -> Result<u32> {
         let context_data: KtfJvmSupportContext = read_generic(core, SUPPORT_CONTEXT_BASE)?;
-        let ptr_vtables = read_null_terminated_table(core, context_data.ptr_vtables_base)?;
+        write_generic(
+            core,
+            SUPPORT_CONTEXT_BASE + offset_of!(KtfJvmSupportContext, ptr_next_class) as u32,
+            context_data.ptr_next_class + size_of::<RawJavaClass>() as u32,
+        )?;
 
-        let ptr_vtable = class.ptr_vtable()?;
-
-        for (index, &current_ptr_vtable) in ptr_vtables.iter().enumerate() {
-            if ptr_vtable == current_ptr_vtable {
-                return Ok(index as _);
-            }
-        }
-
-        let index = ptr_vtables.len();
-        write_generic(core, context_data.ptr_vtables_base + (index * size_of::<u32>()) as u32, ptr_vtable)?;
-
-        Ok(index as _)
+        Ok(context_data.ptr_next_class)
     }
 
     pub fn current_java_exception_handler(core: &mut ArmCore) -> Result<u32> {
@@ -294,7 +298,7 @@ mod test {
     use bytemuck::Zeroable;
     use jvm::{ClassInstance, ClassInstanceRef, JavaValue, Jvm, runtime::JavaLangString};
     use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
-    use rustjava_runtime::classes::java::lang::Class;
+    use rustjava_runtime::classes::java::lang::{Class, String};
     use wipi_types::ktf::{
         ExeInterfaceFunctions,
         java::{
@@ -305,26 +309,25 @@ mod test {
     };
 
     use wie_backend::{DefaultTaskRunner, System};
-    use wie_core_arm::{Allocator, ArmCore, ArmCoreContext};
+    use wie_core_arm::{Allocator, ArmCore, ArmCoreContext, EmulatedFunction};
     use wie_jvm_support::native::encode_method_arguments;
     use wie_midp::classes::javax::microedition::{lcdui::Display as MidpDisplay, midlet::MIDlet};
     use wie_util::{ByteWrite, Result, WieError, read_generic, write_generic, write_null_terminated_string_bytes, write_null_terminated_table};
 
-    use crate::runtime::java::{JavaSvcFunctions, handle_java_svc, interface::get_wipi_jb_interface};
+    use crate::runtime::java::{
+        JavaSvcFunctions, handle_java_svc,
+        interface::{get_wipi_jb_interface, java_throw_instance},
+    };
 
     use super::{
         ClassLoaderContext, JavaArrayClassInstance, JavaClassDefinition, JavaClassInstance, JavaMethod, JavaMethodResult, KtfClassLoader,
-        KtfJvmSupport, KtfJvmThreadContext, name::JavaFullName, value::JavaValueCodec,
+        KtfJvmSupport, KtfJvmSupportContext, KtfJvmThreadContext, SUPPORT_CONTEXT_BASE, name::JavaFullName, value::JavaValueCodec,
     };
 
     use test_utils::{TestClock, TestPlatform};
 
-    async fn init_jvm(system: &mut System) -> Result<(Jvm, ArmCore)> {
-        let mut core = ArmCore::new(wie_backend::Options {
-            enable_gdbserver: false,
-            aot: None,
-            profile: None,
-        })?;
+    async fn init_jvm(system: &System) -> Result<(Jvm, ArmCore)> {
+        let mut core = ArmCore::new(wie_backend::Options::default())?;
         Allocator::init(&mut core)?;
 
         let mut context = core.save_context();
@@ -336,7 +339,7 @@ mod test {
         write_generic(&mut core, ptr_thread_context, KtfJvmThreadContext::zeroed())?;
         KtfJvmSupport::set_current_thread_context(&mut core, ptr_thread_context)?;
 
-        let (jvm, _) = KtfJvmSupport::init(&mut core, system, None).await?;
+        let (jvm, _) = KtfJvmSupport::init(&mut core, system, None, &[]).await?;
 
         Ok((jvm, core))
     }
@@ -364,12 +367,12 @@ mod test {
             Ok(0)
         }
 
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let completed = done.clone();
-        let mut task_system = system.clone();
+        let task_system = system.clone();
         system.spawn(async move || {
-            let (jvm, mut core) = init_jvm(&mut task_system).await?;
+            let (jvm, mut core) = init_jvm(&task_system).await?;
             let _thread = core.run_in_thread(|| async { Ok(()) })?;
             let _context = core.enter_thread_context(1);
             core.register_svc_handler(5, collect_during_init, &jvm)?;
@@ -432,7 +435,7 @@ mod test {
             let thread_context = KtfJvmSupport::current_thread_context(&core)?;
             {
                 let _frame = jvm.push_native_frame(&[]);
-                load_native(&mut core, &mut task_system, &jvm, "client.bin0", &image, 0, thread_context).await?;
+                load_native(&mut core, &task_system, &jvm, "client.bin0", &image, 0, thread_context).await?;
             }
 
             let callback: u32 = read_generic(&core, 0x100110)?;
@@ -478,21 +481,25 @@ mod test {
             // Native allocations must not accumulate in a long-lived JVM caller.
             let _caller = jvm.push_native_frame(&[]);
             let allocate = core.make_svc_stub(SVC_CATEGORY_INIT, InitSvcId::JavaArrayNew)?;
+            let byte_array_class = KtfJvmSupport::class_definition_raw(&*jvm.resolve_class("[B").await.unwrap().definition)?;
             let ptr_interface = get_wipi_jb_interface(&mut core)?;
             let interface: WIPIJBInterface = read_generic(&core, ptr_interface)?;
             for (entry, args) in [
-                (allocate, vec![u32::from(b'B'), 16]),
-                (interface.fn_java_jump_1, vec![u32::from(b'B'), allocate]),
-                (interface.fn_java_jump_2, vec![u32::from(b'B'), 16, allocate]),
-                (interface.fn_java_jump_3, vec![u32::from(b'B'), 16, 0, allocate]),
+                (allocate, vec![byte_array_class, 16]),
+                (interface.fn_java_jump_1, vec![byte_array_class, allocate]),
+                (interface.fn_java_jump_2, vec![byte_array_class, 16, allocate]),
+                (interface.fn_java_jump_3, vec![byte_array_class, 16, 0, allocate]),
             ] {
                 let array: u32 = core.run_function(entry, &args).await?;
                 jvm.collect_garbage().unwrap();
                 assert!(!Allocator::is_allocated(&core, array, instance_size)?);
             }
 
-            let array: u32 = core.run_function(allocate, &[u32::from(b'B'), 16]).await?;
+            let array: u32 = core.run_function(allocate, &[byte_array_class, 16]).await?;
             let raw: RawJavaClassInstance = read_generic(&core, array)?;
+            let header: u32 = read_generic(&core, raw.ptr_fields)?;
+            let support: KtfJvmSupportContext = read_generic(&core, SUPPORT_CONTEXT_BASE)?;
+            assert_eq!(support.ptr_class_base.wrapping_add_signed(header as i32 >> 5), raw.ptr_class);
             let mut registers = core.save_context();
             registers.r4 = raw.ptr_fields + 9;
             core.restore_context(&registers);
@@ -538,12 +545,12 @@ mod test {
 
     #[test]
     fn test_class_loader_before_native_initialization() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let completed = done.clone();
-        let mut task_system = system.clone();
+        let task_system = system.clone();
         system.spawn(async move || {
-            let (jvm, mut core) = init_jvm(&mut task_system).await?;
+            let (jvm, mut core) = init_jvm(&task_system).await?;
             let java_functions = JavaSvcFunctions::default();
             core.register_svc_handler(5, handle_java_svc, &java_functions)?;
             let loader_class = JavaClassDefinition::new(
@@ -592,14 +599,14 @@ mod test {
 
     #[test]
     fn test_jvm_support() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
 
         let done = Arc::new(AtomicBool::new(false));
 
         let done_clone = done.clone();
-        let mut system_clone = system.clone();
+        let system_clone = system.clone();
         system.spawn(async move || {
-            let (jvm, mut core) = init_jvm(&mut system_clone).await?;
+            let (jvm, mut core) = init_jvm(&system_clone).await?;
 
             let midlet: ClassInstanceRef<MIDlet> = jvm.new_class("net/wie/WIPIMIDlet", "()V", ()).await.unwrap().into();
             let display: ClassInstanceRef<MidpDisplay> = MIDlet::display(&jvm, &midlet).await.unwrap();
@@ -616,23 +623,6 @@ mod test {
                 .await
                 .unwrap();
             assert!(paint_disabled);
-            // several fields are read in one pass over the class: out of table order, one of them a reference
-            let [paint_disabled, screen_image, width] = jvm
-                .get_fields(
-                    &display,
-                    "javax/microedition/lcdui/Display",
-                    [
-                        ("paintDisabled", "Z"),
-                        ("screenImage", "Ljavax/microedition/lcdui/Image;"),
-                        ("width", "I"),
-                    ],
-                )
-                .await
-                .unwrap();
-            let expected_width: i32 = jvm.get_field(&display, "javax/microedition/lcdui/Display", "width", "I").await.unwrap();
-            assert!(bool::from(paint_disabled));
-            assert_eq!(i32::from(width), expected_width);
-            assert!(Option::<Box<dyn ClassInstance>>::from(screen_image).is_some());
 
             let class = jvm.resolve_class("javax/microedition/lcdui/Display").await.unwrap();
             let class = class.definition.as_any().downcast_ref::<JavaClassDefinition>().unwrap();
@@ -653,7 +643,7 @@ mod test {
             let string2 = JavaLangString::from_rust_string(&jvm, "test2").await.unwrap();
             assert!(!string1.class_definition().fields().is_empty());
 
-            let string3 = jvm
+            let string3: ClassInstanceRef<String> = jvm
                 .invoke_virtual(
                     &string1,
                     "java/lang/String",
@@ -671,6 +661,25 @@ mod test {
             let temp: Vec<i16> = jvm.load_array(&array, 5, 4).await.unwrap();
 
             assert_eq!(temp, vec![5, 6, 7, 8]);
+
+            let values = vec![i64::MIN, -1, 0x12345678_9abcdef0, i64::MAX];
+            let mut array = jvm.instantiate_array("J", 4).await.unwrap();
+            jvm.store_array(&mut array, 0, values.clone()).await.unwrap();
+            let loaded: Vec<i64> = jvm.load_array(&array, 0, 4).await.unwrap();
+            assert_eq!(loaded, values);
+
+            // guard against store/load flipping words symmetrically: check raw guest memory layout
+            let array_instance = JavaArrayClassInstance::from_raw(KtfJvmSupport::class_instance_raw(&array), &core);
+            let mut raw = [0u8; 8];
+            array_instance.load_raw(16, &mut raw)?;
+            assert_eq!(raw, 0x12345678_9abcdef0u64.to_le_bytes());
+
+            let values = vec![f64::MIN_POSITIVE, -1.5, f64::MAX];
+            let mut array = jvm.instantiate_array("D", 3).await.unwrap();
+            jvm.store_array(&mut array, 0, values.clone()).await.unwrap();
+            let loaded: Vec<f64> = jvm.load_array(&array, 0, 3).await.unwrap();
+            let to_bits = |x: &Vec<f64>| x.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(to_bits(&loaded), to_bits(&values));
 
             let reference_array = jvm.instantiate_array("Ljava/lang/String;", 1).await.unwrap();
             assert!(reference_array.class_definition().fields().is_empty());
@@ -703,12 +712,12 @@ mod test {
 
     #[test]
     fn test_native_virtual_overrides() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
-        let mut system_clone = system.clone();
+        let system_clone = system.clone();
         system.spawn(async move || {
-            let (jvm, mut core) = init_jvm(&mut system_clone).await?;
+            let (jvm, mut core) = init_jvm(&system_clone).await?;
             let object = jvm.resolve_class("java/lang/Object").await.unwrap();
             let ptr_object = KtfJvmSupport::class_definition_raw(&*object.definition)?;
             let name = JavaFullName::new("value", "()I").as_bytes();
@@ -818,12 +827,12 @@ mod test {
 
     #[test]
     fn test_non_native_method_through_native_entry() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
-        let mut system_clone = system.clone();
+        let system_clone = system.clone();
         system.spawn(async move || {
-            let (jvm, mut core) = init_jvm(&mut system_clone).await?;
+            let (jvm, mut core) = init_jvm(&system_clone).await?;
             let mut chars = jvm.instantiate_array("C", 4).await.unwrap();
             jvm.store_array(&mut chars, 0, vec![0x41u16, 0xd654, 0xc7a5, 0x42]).await.unwrap();
             let class = jvm.resolve_class("java/lang/String").await.unwrap();
@@ -847,7 +856,7 @@ mod test {
             }
             // KTF AOT callers can use the native argument-buffer ABI even when
             // the host implementation's Java prototype is not marked native.
-            let result: u32 = core.run_function(raw.fn_body_native_or_exception_table, &[0, ptr_args]).await?;
+            let result: u32 = core.run_function(raw.fn_body_native_or_exception_table, &[ptr_args]).await?;
             let result: Box<dyn jvm::ClassInstance> = Box::new(JavaClassInstance::from_raw(result, &core));
             jvm.collect_garbage().unwrap();
             assert_eq!(JavaLangString::to_rust_string(&jvm, &result).await.unwrap(), "화장");
@@ -862,7 +871,7 @@ mod test {
             );
 
             write_generic(&mut core, ptr_args + 4, (-1i32) as u32)?;
-            let result = core.run_function::<u32>(raw.fn_body_native_or_exception_table, &[0, ptr_args]).await;
+            let result = core.run_function::<u32>(raw.fn_body_native_or_exception_table, &[ptr_args]).await;
             assert!(matches!(result, Err(WieError::JavaException(_))));
             Allocator::free(&mut core, ptr_args, words.len() as u32 * 4)?;
 
@@ -887,13 +896,15 @@ mod test {
 
         let clock = TestClock::new();
         clock.set(0x12345678_9abcdef0);
-        let mut system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
-        let mut system_clone = system.clone();
+        let system_clone = system.clone();
         system.spawn(async move || {
-            let (jvm, mut core) = init_jvm(&mut system_clone).await?;
+            let (jvm, mut core) = init_jvm(&system_clone).await?;
             let runtime = jvm.new_class("java/lang/Runtime", "()V", ()).await.unwrap();
+            let pi: f64 = jvm.get_static_field("java/lang/Math", "PI", "D").await.unwrap();
+            assert_eq!(pi, core::f64::consts::PI);
             let mut source = jvm.instantiate_array("I", 4).await.unwrap();
             let mut destination = jvm.instantiate_array("I", 4).await.unwrap();
             jvm.store_array(&mut source, 0, vec![11i32, 22, 33, 44]).await.unwrap();
@@ -944,6 +955,18 @@ mod test {
                     }
                 }
 
+                if name == "currentTimeMillis" {
+                    let ptr_interface = get_wipi_jb_interface(&mut core)?;
+                    let interface: WIPIJBInterface = read_generic(&core, ptr_interface)?;
+                    let ptr_data = Allocator::alloc(&mut core, 8)?;
+                    let result: u32 = core
+                        .run_function(interface.fn_call_native, &[raw.fn_body_native_or_exception_table, ptr_data])
+                        .await?;
+                    assert_eq!(result, ptr_data);
+                    let words: [u32; 2] = read_generic(&core, ptr_data)?;
+                    assert_eq!(words.to_vec(), expected);
+                }
+
                 if name == "arraycopy" {
                     core.load(&[0x55, 0x24, 0x00, 0xe8], 0x10000, 0x1000)?; // movs r4, #0x55; undefined
                     let mut faulting_method = raw;
@@ -981,14 +1004,18 @@ mod test {
             JavaMethod::handle_exception(core, jvm, exception).await
         }
 
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        async fn throw_instance(core: &mut ArmCore, jvm: &mut Jvm) -> Result<JavaMethodResult> {
+            EmulatedFunction::call(&java_throw_instance, core, jvm).await
+        }
+
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
 
         let done = Arc::new(AtomicBool::new(false));
 
         let done_clone = done.clone();
-        let mut system_clone = system.clone();
+        let system_clone = system.clone();
         system.spawn(async move || {
-            let (jvm, mut core) = init_jvm(&mut system_clone).await?;
+            let (jvm, mut core) = init_jvm(&system_clone).await?;
 
             let exception = jvm.new_class("java/lang/NullPointerException", "()V", ()).await.unwrap();
             let null_pointer_class = jvm
@@ -1117,6 +1144,8 @@ mod test {
                 .await
                 .unwrap();
 
+            core.register_svc_handler(6, throw_instance, &jvm)?;
+            let throw_instance = core.make_svc_stub(6, 0u32)?;
             core.register_svc_handler(5, throw_from_nested_call, &(jvm, ptr_exception))?;
             let throwing = core.make_svc_stub(5, 0u32)?;
             let ptr_interface = get_wipi_jb_interface(&mut core)?;
@@ -1132,6 +1161,7 @@ mod test {
                 (interface.fn_java_jump_2, vec![0, 0, throwing]),
                 (interface.fn_java_jump_3, vec![0, 0, 0, throwing]),
                 (interface.fn_call_native, vec![throwing, 0x10500]),
+                (interface.fn_java_jump_2, vec![ptr_exception, 0, throw_instance]),
             ] {
                 let result: u32 = core.run_function(entry, &args).await?;
                 assert_eq!(result, caller.r4);
@@ -1166,7 +1196,7 @@ mod test {
 
     #[test]
     fn test_exception_to_string_resolves_through_throwable() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
 
         let done = Arc::new(AtomicBool::new(false));
 
@@ -1183,81 +1213,6 @@ mod test {
                 .unwrap();
             let string = jvm::runtime::JavaLangString::to_rust_string(&jvm, &string).await.unwrap();
             assert_eq!(string, "org.kwis.msp.db.DataBaseException: database x does not exist");
-
-            done_clone.store(true, Ordering::Relaxed);
-
-            Ok(())
-        });
-
-        loop {
-            system.tick()?;
-            if done.load(Ordering::Relaxed) {
-                break;
-            }
-        }
-
-        Ok(())
-    }
-
-    #[test]
-    fn test_long_array_store_load() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
-
-        let done = Arc::new(AtomicBool::new(false));
-
-        let done_clone = done.clone();
-        let mut system_clone = system.clone();
-        system.spawn(async move || {
-            let (jvm, core) = init_jvm(&mut system_clone).await?;
-
-            let values = vec![i64::MIN, -1, 0x12345678_9abcdef0, i64::MAX];
-
-            let mut array = jvm.instantiate_array("J", 4).await.unwrap();
-            jvm.store_array(&mut array, 0, values.clone()).await.unwrap();
-            let loaded: Vec<i64> = jvm.load_array(&array, 0, 4).await.unwrap();
-
-            assert_eq!(loaded, values);
-
-            // guard against store/load flipping words symmetrically: check raw guest memory layout
-            let array_instance = JavaArrayClassInstance::from_raw(KtfJvmSupport::class_instance_raw(&array), &core);
-            let mut raw = [0u8; 8];
-            array_instance.load_raw(16, &mut raw)?;
-            assert_eq!(raw, 0x12345678_9abcdef0u64.to_le_bytes());
-
-            done_clone.store(true, Ordering::Relaxed);
-
-            Ok(())
-        });
-
-        loop {
-            system.tick()?;
-            if done.load(Ordering::Relaxed) {
-                break;
-            }
-        }
-
-        Ok(())
-    }
-
-    #[test]
-    fn test_double_array_store_load() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
-
-        let done = Arc::new(AtomicBool::new(false));
-
-        let done_clone = done.clone();
-        let mut system_clone = system.clone();
-        system.spawn(async move || {
-            let (jvm, _core) = init_jvm(&mut system_clone).await?;
-
-            let values = vec![f64::MIN_POSITIVE, -1.5, f64::MAX];
-
-            let mut array = jvm.instantiate_array("D", 3).await.unwrap();
-            jvm.store_array(&mut array, 0, values.clone()).await.unwrap();
-            let loaded: Vec<f64> = jvm.load_array(&array, 0, 3).await.unwrap();
-
-            let to_bits = |x: &Vec<f64>| x.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-            assert_eq!(to_bits(&loaded), to_bits(&values));
 
             done_clone.store(true, Ordering::Relaxed);
 

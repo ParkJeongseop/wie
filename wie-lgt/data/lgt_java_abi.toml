@@ -303,11 +303,6 @@ vtable = [
     { name = "run", descriptor = "()V", index = 10 },
 ]
 
-[[class]]
-name = "java/util/Random"
-vtable = [
-    { name = "nextInt", descriptor = "()I", index = 12 },
-]
 
 [[class]]
 name = "org/kwis/msp/lcdui/Jlet"
@@ -396,4 +391,10 @@ vtable = [
     { name = "reset", descriptor = "()V", index = 15 },
     { name = "toByteArray", descriptor = "()[B", index = 16 },
     { name = "size", descriptor = "()I", index = 17 },
+]
+
+[[class]]
+name = "java/lang/Integer"
+vtable = [
+    { name = "intValue", descriptor = "()I", index = 12 },
 ]

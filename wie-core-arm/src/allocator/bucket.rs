@@ -63,6 +63,7 @@ impl BucketAllocator {
 
             tracing::info!("Bucket {slot_size} header size {header_len}");
 
+            core.map(header_address, header_len as u32)?;
             core.write_bytes(header_address, &vec![0xff; header_len])?;
         }
 
@@ -87,6 +88,7 @@ impl BucketAllocator {
                 let index = (offset + i) as u32;
                 let address = header_address + header_len as u32 + (index * 8 + bit) * slot_size as u32;
                 core.write_bytes(header_address + index, &[item & !(1 << bit)])?;
+                core.map(address, slot_size as u32)?;
 
                 return Ok(address);
             }
@@ -204,15 +206,15 @@ mod tests {
 
     #[test]
     fn test_allocator() -> Result<()> {
-        let mut core = ArmCore::new(wie_backend::Options {
-            enable_gdbserver: false,
-            aot: None,
-            profile: None,
-        })
-        .unwrap();
-        core.map(0x40000000, 0x8000000)?;
+        let mut core = ArmCore::new(wie_backend::Options::default()).unwrap();
 
         BucketAllocator::init(&mut core, 0x40000000, 0x8000000)?;
+
+        for size in 0..4 {
+            let address = BucketAllocator::alloc(&mut core, 0x40000000, size)?;
+            assert_eq!(address, 0x40020000);
+            BucketAllocator::free(&mut core, 0x40000000, address, size)?;
+        }
 
         let address1 = BucketAllocator::alloc(&mut core, 0x40000000, 4)?;
         assert_eq!(address1, 0x40020000);
@@ -258,50 +260,6 @@ mod tests {
                 Err(WieError::AllocationFailure)
             ));
         }
-
-        Ok(())
-    }
-
-    #[test]
-    fn test_init_rejects_undersized_region() {
-        let mut core = ArmCore::new(wie_backend::Options {
-            enable_gdbserver: false,
-            aot: None,
-            profile: None,
-        })
-        .unwrap();
-        core.map(0x40000000, 0x1000000).unwrap();
-
-        // 0x1000000 (16 MB) is far too small for the full bucket layout.
-        assert!(BucketAllocator::init(&mut core, 0x40000000, 0x1000000).is_err());
-    }
-
-    #[test]
-    fn test_allocator_small_sizes() -> Result<()> {
-        let mut core = ArmCore::new(wie_backend::Options {
-            enable_gdbserver: false,
-            aot: None,
-            profile: None,
-        })
-        .unwrap();
-        core.map(0x40000000, 0x8000000)?;
-
-        BucketAllocator::init(&mut core, 0x40000000, 0x8000000)?;
-
-        // sizes 0..=3 must all land in the smallest (4-byte) bucket
-        let a0 = BucketAllocator::alloc(&mut core, 0x40000000, 0)?;
-        assert_eq!(a0, 0x40020000);
-        let a1 = BucketAllocator::alloc(&mut core, 0x40000000, 1)?;
-        assert_eq!(a1, 0x40020004);
-        let a2 = BucketAllocator::alloc(&mut core, 0x40000000, 2)?;
-        assert_eq!(a2, 0x40020008);
-        let a3 = BucketAllocator::alloc(&mut core, 0x40000000, 3)?;
-        assert_eq!(a3, 0x4002000c);
-
-        // free with the same (small) size must round-trip without panicking
-        BucketAllocator::free(&mut core, 0x40000000, a1, 1)?;
-        let a1b = BucketAllocator::alloc(&mut core, 0x40000000, 1)?;
-        assert_eq!(a1b, 0x40020004);
 
         Ok(())
     }

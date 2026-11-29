@@ -1,4 +1,4 @@
-use alloc::{boxed::Box, vec, vec::Vec};
+use alloc::{boxed::Box, string::String, vec, vec::Vec};
 
 use wipi_types::wipic::{WIPICIndirectPtr, WIPICWord};
 
@@ -19,8 +19,9 @@ pub trait WIPICContext: ByteRead + ByteWrite + Send + Sync {
     fn free_raw(&mut self, address: WIPICWord, size: WIPICWord) -> Result<()>;
     fn data_ptr(&self, memory: WIPICIndirectPtr) -> Result<WIPICWord>;
     async fn call_function(&mut self, address: WIPICWord, args: &[WIPICWord]) -> Result<WIPICWord>;
-    fn system(&mut self) -> &mut System;
+    fn system(&self) -> &System;
     fn spawn(&mut self, callback: WIPICMethodBody) -> Result<()>;
+    async fn java_property(&self, name: &str) -> Result<Option<String>>;
     async fn get_resource_size(&self, name: &str) -> Result<Option<usize>>;
     async fn read_resource(&self, name: &str) -> Result<Vec<u8>>;
     fn set_timer(&mut self, due: Instant, callback: WIPICMethodBody);
@@ -87,7 +88,14 @@ impl ResultConverter<()> for () {
 
 #[cfg(test)]
 pub mod test {
-    use alloc::{boxed::Box, collections::VecDeque, format, string::String, sync::Arc, vec::Vec};
+    use alloc::{
+        boxed::Box,
+        collections::{BTreeMap, VecDeque},
+        format,
+        string::String,
+        sync::Arc,
+        vec::Vec,
+    };
 
     use wipi_types::wipic::{WIPICIndirectPtr, WIPICWord};
 
@@ -107,6 +115,7 @@ pub mod test {
         system: Option<System>,
         resources: Vec<(String, Vec<u8>)>,
         graphics_context_layout: GraphicsContextLayout,
+        pub java_properties: BTreeMap<&'static str, String>,
         pub functions: Vec<(WIPICWord, Arc<WIPICMethodBody>)>,
         pub function_calls: Vec<(WIPICWord, Vec<WIPICWord>)>,
         pub timers: VecDeque<(Instant, WIPICMethodBody)>,
@@ -122,6 +131,7 @@ pub mod test {
                 system: None,
                 resources: Vec::new(),
                 graphics_context_layout: GraphicsContextLayout::Narrow,
+                java_properties: BTreeMap::new(),
                 functions: Vec::new(),
                 function_calls: Vec::new(),
                 timers: VecDeque::new(),
@@ -136,6 +146,7 @@ pub mod test {
                 system: Some(system),
                 resources: Vec::new(),
                 graphics_context_layout: GraphicsContextLayout::Narrow,
+                java_properties: BTreeMap::new(),
                 functions: Vec::new(),
                 function_calls: Vec::new(),
                 timers: VecDeque::new(),
@@ -185,8 +196,8 @@ pub mod test {
             Ok(result.results[0])
         }
 
-        fn system(&mut self) -> &mut System {
-            self.system.as_mut().unwrap()
+        fn system(&self) -> &System {
+            self.system.as_ref().unwrap()
         }
 
         fn used_memory(&self) -> Result<WIPICWord> {
@@ -199,6 +210,10 @@ pub mod test {
 
         fn spawn(&mut self, _callback: WIPICMethodBody) -> Result<()> {
             todo!()
+        }
+
+        async fn java_property(&self, name: &str) -> Result<Option<String>> {
+            Ok(self.java_properties.get(name).cloned())
         }
 
         async fn get_resource_size(&self, name: &str) -> Result<Option<usize>> {

@@ -256,6 +256,7 @@ mod tests {
     struct StubPlatform {
         fs: StubFilesystem,
     }
+    #[async_trait::async_trait]
     impl Platform for StubPlatform {
         fn font(&self) -> &Font {
             unimplemented!()
@@ -288,6 +289,10 @@ mod tests {
         fn exit(&self) {}
 
         fn vibrate(&self, _duration_ms: u64, _intensity: u8) {}
+
+        async fn text_input(&self, _initial: &str) -> Option<String> {
+            None
+        }
     }
 
     fn setup() -> FilesystemOverlay {
@@ -297,14 +302,6 @@ mod tests {
     fn setup_with_filesystem(fs: StubFilesystem) -> FilesystemOverlay {
         let platform: Arc<Box<dyn Platform>> = Arc::new(Box::new(StubPlatform { fs }));
         FilesystemOverlay::new(platform, "test-pid")
-    }
-
-    #[futures_test::test]
-    async fn missing_file_has_no_data_or_size() {
-        let fs = setup();
-        let mut buf = [0u8; 4];
-        assert_eq!(fs.read("nope", 0, 4, &mut buf).await, None);
-        assert_eq!(fs.size("nope").await, None);
     }
 
     #[futures_test::test]

@@ -2,9 +2,9 @@ use alloc::{borrow::Cow, boxed::Box, format, string::String, sync::Arc, vec, vec
 use core::{fmt, fmt::Debug, fmt::Formatter, mem::offset_of, mem::size_of, ops::Deref, ops::DerefMut};
 
 use bytemuck::{AnyBitPattern, NoUninit};
-use jvm::{ClassDefinition, ClassInstance, Field, JavaError, JavaType, JavaValue, Jvm, Method, Result as JvmResult};
+use jvm::{ClassDefinition, ClassInstance, Field, JavaError, JavaValue, Jvm, Method, Result as JvmResult};
 use jvm_class_proto::JavaClassProto;
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_types::{ClassAccessFlags, FieldAccessFlags, JavaType, MethodAccessFlags};
 use wipi_types::lgt::java::{
     LGT_JAVA_CLASS_SUPER_CLASS_IS_NAME, LgtJavaClass as RawJavaClass, LgtJavaClassDescriptor as RawJavaClassDescriptor,
     LgtJavaClassField as RawJavaField, LgtJavaClassFieldStorage as RawJavaClassFieldStorage, LgtJavaClassInstance as RawJavaClassInstance,
@@ -387,37 +387,6 @@ impl JavaClassDefinition {
     /// Passes over the field table once for the instance fields `names` gives as (name, descriptor), each
     /// entry's name read once for all of them. `take` is handed the place in `names` of each one met and its
     /// record, and tells whether that place was still open; the pass ends when every place is taken.
-    pub fn visit_instance_fields(&self, names: &[(&str, &str)], mut take: impl FnMut(usize, &RawJavaField) -> Result<bool>) -> Result<()> {
-        let mut missing = names.len();
-        let ptr_fields = self.descriptor()?.ptr_fields;
-        self.find_member(ptr_fields, |_, raw: RawJavaField| {
-            if FieldAccessFlags::from_bits_truncate(raw.flags as _).contains(FieldAccessFlags::STATIC) {
-                return Ok(false);
-            }
-            let mut buffer = [0; 32];
-            let read = match self.core.read_bytes(raw.ptr_name, &mut buffer) {
-                // A name may end at the memory boundary.
-                Err(WieError::InvalidMemoryAccess(_)) => 0,
-                result => result?,
-            };
-            for (index, (name, descriptor)) in names.iter().enumerate() {
-                let is_named = if name.len() < read {
-                    // A name of another length is told apart by where it ends, before its text is compared.
-                    buffer[name.len()] == 0 && buffer[..name.len()] == *name.as_bytes()
-                } else {
-                    null_terminated_string_equals(&self.core, raw.ptr_name, name.as_bytes())?
-                };
-                if is_named && null_terminated_string_equals(&self.core, raw.ptr_descriptor, descriptor.as_bytes())? && take(index, &raw)? {
-                    missing -= 1;
-                    break;
-                }
-            }
-            Ok(missing == 0)
-        })?;
-
-        Ok(())
-    }
-
     /// The address of the first entry of a counted member table that `accepts` takes. Members are
     /// looked at where they are, so a search costs no more than the entries it passes.
     fn find_member<T>(&self, ptr_table: u32, mut accepts: impl FnMut(u32, T) -> Result<bool>) -> Result<Option<u32>>
@@ -881,11 +850,6 @@ impl ClassDefinition for JavaClassDefinition {
         String::from_utf8(read_null_terminated_string_bytes(&self.core, self.descriptor().unwrap().ptr_name).unwrap())
             .unwrap()
             .into()
-    }
-
-    fn is_same(&self, other: &dyn ClassDefinition) -> bool {
-        // One class record is one class; only records apart are told by the names they carry.
-        other.as_any().downcast_ref::<Self>().is_some_and(|other| other.ptr_raw == self.ptr_raw) || ClassDefinition::name(self) == other.name()
     }
 
     fn super_class_name(&self) -> Option<String> {

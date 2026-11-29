@@ -1,44 +1,27 @@
-use alloc::vec;
-
-use jvm::{ClassInstanceRef, Jvm, Result};
-use jvm_class_proto::JavaMethodProto;
+use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 // class org.kwis.msp.media.MediaUnsupportedException
+#[java_class(name = "org/kwis/msp/media/MediaUnsupportedException", extends = "java/lang/Exception", public)]
 pub struct MediaUnsupportedException;
 
+#[java_methods]
 impl MediaUnsupportedException {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "org/kwis/msp/media/MediaUnsupportedException",
-            parent_class: Some("java/lang/RuntimeException"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<init>", "()V", Self::init, Default::default()),
-                JavaMethodProto::new("<init>", "(Ljava/lang/String;)V", Self::init_with_message, Default::default()),
-            ],
-            fields: vec![],
-            access_flags: Default::default(),
-        }
-    }
-
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<()> {
+    #[method(constructor, public)]
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.media.MediaUnsupportedException::<init>({this:?})");
 
-        let _: () = jvm.invoke_special(&this, "java/lang/RuntimeException", "<init>", "()V", ()).await?;
-
-        Ok(())
+        jvm.invoke_special(&this, "java/lang/Exception", "<init>", "()V", ()).await
     }
 
-    async fn init_with_message(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, message: ClassInstanceRef<String>) -> Result<()> {
+    #[method(constructor, public)]
+    async fn init_with_message(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, message: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.media.MediaUnsupportedException::<init>({this:?}, {message:?})");
 
-        let _: () = jvm
-            .invoke_special(&this, "java/lang/RuntimeException", "<init>", "(Ljava/lang/String;)V", (message,))
-            .await?;
-
-        Ok(())
+        jvm.invoke_special(&this, "java/lang/Exception", "<init>", "(Ljava/lang/String;)V", (message,))
+            .await
     }
 }

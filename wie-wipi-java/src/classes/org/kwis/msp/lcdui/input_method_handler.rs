@@ -1,67 +1,127 @@
-use alloc::vec;
+use alloc::vec::Vec;
 
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
+
+use wie_midp::classes::net::wie::KeyboardEventType;
 
 use crate::classes::org::kwis::msp::lcdui::InputMethodListener;
 
 // class org.kwis.msp.lcdui.InputMethodHandler
-pub struct InputMethodHandler;
+#[java_class(name = "org/kwis/msp/lcdui/InputMethodHandler", public)]
+pub struct InputMethodHandler {
+    #[field(private)]
+    currentMode: i32,
+    #[field(private)]
+    allowedModes: i32,
+    #[field(private)]
+    listener: ClassInstanceRef<InputMethodListener>,
+}
 
+#[java_methods]
 impl InputMethodHandler {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "org/kwis/msp/lcdui/InputMethodHandler",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<init>", "(I)V", Self::init, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("setCurrentMode", "(I)Z", Self::set_current_mode, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getCurrentMode", "()I", Self::get_current_mode, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("hideSymbolCard", "()V", Self::hide_symbol_card, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "setInputMethodListener",
-                    "(Lorg/kwis/msp/lcdui/InputMethodListener;)V",
-                    Self::set_input_method_listener,
-                    MethodAccessFlags::PUBLIC,
-                ),
-            ],
-            fields: vec![
-                JavaFieldProto::new("currentMode", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("listener", "Lorg/kwis/msp/lcdui/InputMethodListener;", FieldAccessFlags::PRIVATE),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
-    async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, constraint: i32) -> JvmResult<()> {
-        tracing::warn!("stub org.kwis.msp.lcdui.InputMethodHandler::<init>({this:?}, {constraint})");
+    #[method(constructor, public)]
+    async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, constraint: i32) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lcdui.InputMethodHandler::<init>({this:?}, {constraint})");
 
         let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
+
+        // Mode indices follow the native supported-mode order: EN/L, EN/S, KO, N123.
+        let (allowed_modes, current_mode) = match constraint {
+            0 => (0b1111, 0),
+            1 | 2 | 5 => (0b1000, 3),
+            3 | 4 => (0b1011, 0),
+            _ => return Err(jvm.exception("java/lang/IllegalArgumentException", "Unsupported input constraint").await),
+        };
+        jvm.put_field(&mut this, "org/kwis/msp/lcdui/InputMethodHandler", "allowedModes", "I", allowed_modes)
+            .await?;
+        jvm.put_field(&mut this, "org/kwis/msp/lcdui/InputMethodHandler", "currentMode", "I", current_mode)
+            .await?;
 
         Ok(())
     }
 
+    #[method(public)]
     async fn set_current_mode(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, mode: i32) -> JvmResult<bool> {
         tracing::debug!("org.kwis.msp.lcdui.InputMethodHandler::setCurrentMode({this:?}, {mode})");
 
+        if !(0..4).contains(&mode) {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "Unsupported input mode").await);
+        }
+        let allowed_modes: i32 = jvm.get_field(&this, "org/kwis/msp/lcdui/InputMethodHandler", "allowedModes", "I").await?;
+        if allowed_modes & (1 << mode) == 0 {
+            return Ok(false);
+        }
         jvm.put_field(&mut this, "org/kwis/msp/lcdui/InputMethodHandler", "currentMode", "I", mode)
             .await?;
 
         Ok(true)
     }
 
+    #[method(public, final)]
+    async fn notify_key_input(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, key_code: i32, kind: i32) -> JvmResult<bool> {
+        tracing::debug!("org.kwis.msp.lcdui.InputMethodHandler::notifyKeyInput({this:?}, {key_code}, {kind})");
+
+        if kind != KeyboardEventType::KeyPressed as i32 {
+            return Ok(false);
+        }
+        let listener: ClassInstanceRef<InputMethodListener> = jvm
+            .get_field(
+                &this,
+                "org/kwis/msp/lcdui/InputMethodHandler",
+                "listener",
+                "Lorg/kwis/msp/lcdui/InputMethodListener;",
+            )
+            .await?;
+        if listener.is_null() {
+            return Ok(false);
+        }
+        let text: Vec<u16> = context
+            .system()
+            .platform()
+            .text_input("")
+            .await
+            .unwrap_or_default()
+            .encode_utf16()
+            .collect();
+        if text.is_empty() {
+            return Ok(false);
+        }
+        let length = text.len();
+        let mut array = jvm.instantiate_array("C", length).await?;
+        jvm.store_array(&mut array, 0, text).await?;
+        // The listener owns the text being edited, so the host input starts empty and -1 inserts its result at the cursor.
+        let _: () = jvm
+            .invoke_virtual(
+                &listener,
+                "org/kwis/msp/lcdui/InputMethodListener",
+                "notifyTextChanged",
+                "([CII)V",
+                (array, length as i32, -1),
+            )
+            .await?;
+
+        Ok(true)
+    }
+
+    #[method(public)]
     async fn get_current_mode(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("org.kwis.msp.lcdui.InputMethodHandler::getCurrentMode({this:?})");
-
         jvm.get_field(&this, "org/kwis/msp/lcdui/InputMethodHandler", "currentMode", "I").await
     }
 
-    /// Who is told of text the handler composes (`notifyTextChanged`). Nothing composes text here
-    /// yet, so the listener is only kept; 생과일타이쿤파이널 (KTF) sets one when its name entry opens.
+    #[method(public)]
+    async fn hide_symbol_card(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        tracing::warn!("stub org.kwis.msp.lcdui.InputMethodHandler::hideSymbolCard({this:?})");
+
+        Ok(())
+    }
+
+    /// Who is told of text the handler composes (`notifyTextChanged`); 생과일타이쿤파이널 (KTF) sets one
+    /// when its name entry opens.
+    #[method(public)]
     async fn set_input_method_listener(
         jvm: &Jvm,
         _: &mut WieJvmContext,
@@ -77,12 +137,62 @@ impl InputMethodHandler {
             "Lorg/kwis/msp/lcdui/InputMethodListener;",
             listener,
         )
-        .await
-    }
-
-    async fn hide_symbol_card(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
-        tracing::warn!("stub org.kwis.msp.lcdui.InputMethodHandler::hideSymbolCard({this:?})");
+        .await?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::boxed::Box;
+
+    use jvm::{JavaError, Result as JvmResult};
+    use test_utils::run_jvm_test;
+    use wie_util::Result;
+
+    use crate::get_protos;
+
+    #[test]
+    fn input_modes_respect_constructor_constraints() -> Result<()> {
+        run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
+            let class = "org/kwis/msp/lcdui/InputMethodHandler";
+            for (constraint, initial, mode, accepted) in [
+                (0, 0, 2, true),
+                (1, 3, 0, false),
+                (2, 3, 0, false),
+                (5, 3, 0, false),
+                (3, 0, 2, false),
+                (4, 0, 2, false),
+                (3, 0, 1, true),
+                (4, 0, 3, true),
+            ] {
+                let handler = jvm.new_class(class, "(I)V", (constraint,)).await?;
+                assert_eq!(jvm.invoke_virtual::<_, i32>(&handler, class, "getCurrentMode", "()I", ()).await?, initial);
+                assert_eq!(
+                    jvm.invoke_virtual::<_, bool>(&handler, class, "setCurrentMode", "(I)Z", (mode,)).await?,
+                    accepted
+                );
+                assert_eq!(
+                    jvm.invoke_virtual::<_, i32>(&handler, class, "getCurrentMode", "()I", ()).await?,
+                    if accepted { mode } else { initial }
+                );
+            }
+            let handler = jvm.new_class(class, "(I)V", (0,)).await?;
+            for mode in [-1, 4] {
+                let result: JvmResult<bool> = jvm.invoke_virtual(&handler, class, "setCurrentMode", "(I)Z", (mode,)).await;
+                let Err(JavaError::JavaException(exception)) = result else {
+                    panic!("unsupported input mode was accepted");
+                };
+                assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
+                assert_eq!(jvm.invoke_virtual::<_, i32>(&handler, class, "getCurrentMode", "()I", ()).await?, 0);
+            }
+            let result = jvm.new_class(class, "(I)V", (6,)).await;
+            let Err(JavaError::JavaException(exception)) = result else {
+                panic!("unsupported input constraint was accepted");
+            };
+            assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
+            Ok(())
+        })
     }
 }

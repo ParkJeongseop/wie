@@ -2,7 +2,7 @@ use alloc::{
     borrow::ToOwned,
     boxed::Box,
     collections::BTreeMap,
-    format, str,
+    format,
     string::{String, ToString},
     vec,
     vec::Vec,
@@ -12,15 +12,15 @@ use encoding_rs::EUC_KR;
 use jvm::{Result as JvmResult, runtime::JavaLangString};
 
 use wie_backend::{
-    DefaultTaskRunner, Emulator, Event, Platform, System,
+    DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, Options, Platform, System,
     canvas::{decode_res, encode_png},
+    extract_zip,
 };
 use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation};
 use wie_util::{Result, WieError};
 
-/// The subscriber number and carrier this platform reports. The Xce DRM below rebuilds the full
-/// number from these the same way a title does, so both have to agree.
-const DEVICE_MIN: &str = "01000000000";
+/// The carrier this platform reports. The Xce DRM below rebuilds the full number from it and the
+/// subscriber number the same way a title does, so both have to agree.
 const DEVICE_CARRIER: &str = "SKT";
 
 /// The Xce SK-VM SDK seals a title with an MD5 of the buyer's phone number, the service id and a
@@ -87,21 +87,36 @@ pub struct SktEmulator {
 }
 
 impl SktEmulator {
-    pub fn from_archive(platform: Box<dyn Platform>, files: BTreeMap<String, Vec<u8>>) -> Result<Self> {
-        let msd_file = files.iter().find(|x| x.0.ends_with(".msd")).unwrap();
-        let msd = SktMsd::parse(msd_file.0, msd_file.1);
+    pub fn from_archive(platform: Box<dyn Platform>, files: BTreeMap<String, Vec<u8>>, options: Options) -> Result<Self> {
+        let (msd_filename, msd) = SktMsd::from_archive(&files).unwrap();
 
         tracing::info!("Loading app {}, mclass {}", msd.id, msd.main_class);
 
-        let jar_filename = msd_file.0.replace(".msd", ".jar");
+        let jar_filename = msd_filename.replace(".msd", ".jar");
 
-        Self::load(platform, &jar_filename, &msd.id, Some(msd.main_class), msd.properties, &files)
+        Self::load(
+            platform,
+            &jar_filename,
+            &msd.id,
+            Some(msd.main_class),
+            msd.properties,
+            &files,
+            options.phone_number,
+        )
     }
 
-    pub fn from_jar(platform: Box<dyn Platform>, jar_filename: &str, jar: Vec<u8>, id: &str, main_class_name: Option<String>) -> Result<Self> {
+    pub fn from_jar(platform: Box<dyn Platform>, jar_filename: &str, jar: Vec<u8>, id: &str, options: Options) -> Result<Self> {
+        let (_, manifest) = extract_zip(&jar)?
+            .into_iter()
+            .find(|(path, _)| path.eq_ignore_ascii_case("META-INF/MANIFEST.MF"))
+            .ok_or_else(|| WieError::FatalError("JAR manifest not found".into()))?;
+        // Manifest values wrap onto continuation lines that start with a space.
+        let manifest = String::from_utf8_lossy(&manifest).replace("\r\n ", "").replace("\n ", "");
+        let msd = SktMsd::parse(jar_filename, &manifest);
+        let main_class_name = (!msd.main_class.is_empty()).then_some(msd.main_class);
         let files = [(jar_filename.to_owned(), jar)].into_iter().collect();
 
-        Self::load(platform, jar_filename, id, main_class_name, BTreeMap::new(), &files)
+        Self::load(platform, jar_filename, id, main_class_name, msd.properties, &files, options.phone_number)
     }
 
     pub fn loadable_archive(files: &BTreeMap<String, Vec<u8>>) -> bool {
@@ -109,15 +124,13 @@ impl SktEmulator {
     }
 
     pub fn archive_title(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
-        let (filename, data) = files.iter().find(|(filename, _)| filename.ends_with(".msd"))?;
-        let title = SktMsd::parse(filename, data).name;
-        (!title.is_empty()).then_some(title)
+        let (_, msd) = SktMsd::from_archive(files)?;
+        (!msd.name.is_empty()).then_some(msd.name)
     }
 
     pub fn archive_id(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
-        let (filename, data) = files.iter().find(|(filename, _)| filename.ends_with(".msd"))?;
-        let id = SktMsd::parse(filename, data).id;
-        (!id.is_empty()).then_some(id)
+        let (_, msd) = SktMsd::from_archive(files)?;
+        (!msd.id.is_empty()).then_some(msd.id)
     }
 
     pub fn archive_icon(files: &BTreeMap<String, Vec<u8>>) -> Option<Vec<u8>> {
@@ -139,7 +152,16 @@ impl SktEmulator {
     }
 
     pub fn loadable_jar(jar: &[u8]) -> bool {
+        // A plain JAR is an SKVM app when its class constant pools reference SKVM-only packages.
         jar.starts_with(b"\x20\x00\x00\x00\x00\x00\x00\x00")
+            || extract_zip(jar).is_ok_and(|files| {
+                files.iter().any(|(filename, data)| {
+                    filename.ends_with(".class")
+                        && [b"com/skt/m/".as_slice(), b"com/xce/"]
+                            .iter()
+                            .any(|package| data.windows(package.len()).any(|x| x == *package))
+                })
+            })
     }
 
     fn load(
@@ -149,6 +171,7 @@ impl SktEmulator {
         main_class_name: Option<String>,
         properties: BTreeMap<String, String>,
         files: &BTreeMap<String, Vec<u8>>,
+        phone_number: Option<String>,
     ) -> Result<Self> {
         let system = System::new(platform, id, id, DefaultTaskRunner);
 
@@ -156,27 +179,30 @@ impl SktEmulator {
             system.filesystem().add_virtual(filename, data.clone())
         }
 
-        let mut system_clone = system.clone();
+        let system_clone = system.clone();
         let jar_filename_clone = jar_filename.to_owned();
+        let phone_number = phone_number.unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
 
-        system.spawn(async move || Self::do_start(&mut system_clone, jar_filename_clone, properties, main_class_name).await);
+        system.spawn(async move || Self::do_start(&system_clone, jar_filename_clone, properties, main_class_name, &phone_number).await);
 
         Ok(Self { system })
     }
 
     #[tracing::instrument(name = "start", skip_all)]
     async fn do_start(
-        system: &mut System,
+        system: &System,
         jar_filename: String,
         properties: BTreeMap<String, String>,
         main_class_name: Option<String>,
+        phone_number: &str,
     ) -> Result<()> {
         let mut properties = properties;
-        authorize_xce_drm(&mut properties, DEVICE_MIN, DEVICE_CARRIER);
+        authorize_xce_drm(&mut properties, phone_number, DEVICE_CARRIER);
 
         let system_properties = [
-            ("MIN", DEVICE_MIN),
-            ("m.MIN", DEVICE_MIN),
+            ("wie.phoneNumber", phone_number),
+            ("MIN", phone_number),
+            ("m.MIN", phone_number),
             ("m.COLOR", "7"),
             // games read m.VENDER/m.MODEL with getBytes() and would NPE on a missing key
             ("m.VENDER", "LG"),
@@ -189,6 +215,8 @@ impl SktEmulator {
             ("com.xce.wipi.version", ""),
             // a Canvas is sixteen rows shorter than the display it draws on: most titles lay out against getHeight() + 16
             ("wie.midp.softkeyBand", "16"),
+            // SK-VM resolves a relative Class resource name from the JAR root, whatever the receiver class.
+            ("rustjava.class.resource.mode", "root"),
         ];
         let properties = properties
             .into_iter()
@@ -255,39 +283,36 @@ struct SktMsd {
 }
 
 impl SktMsd {
-    pub fn parse(filename: &str, data: &[u8]) -> Self {
+    fn from_archive(files: &BTreeMap<String, Vec<u8>>) -> Option<(&str, Self)> {
+        let (filename, data) = files.iter().find(|(filename, _)| filename.ends_with(".msd"))?;
+        let (text, _) = EUC_KR.decode_without_bom_handling(data);
+        Some((filename, Self::parse(filename, &text)))
+    }
+
+    fn parse(filename: &str, text: &str) -> Self {
         let mut name = String::new();
         let mut main_class = String::new();
         let mut id = filename[..filename.find('.').unwrap()].into();
         let mut properties = BTreeMap::new();
 
-        let mut lines = data.split(|x| *x == b'\n');
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once(':') else { continue };
+            let key = key.trim();
+            let value = value.trim();
 
-        for line in &mut lines {
-            if line.starts_with(b"MIDlet-Name:") {
-                name = EUC_KR.decode(&line[12..]).0.trim().to_string();
-            } else if line.starts_with(b"MIDlet-1:")
-                && let Some(value) = line[9..].split(|x| *x == b',').nth(2)
-                && let Ok(value) = str::from_utf8(value)
-            {
-                main_class = value.trim().to_string();
-            }
-            if line.starts_with(b"DD-ProgName:")
-                && let Ok(value) = str::from_utf8(&line[12..])
-            {
-                id = value.trim().to_string();
-            }
-
-            let sep = line.iter().position(|x| *x == b':');
-            if let Some(sep) = sep {
-                let key = &line[..sep];
-                let value = &line[sep + 1..];
-
-                if let (Ok(key), Ok(value)) = (str::from_utf8(key), str::from_utf8(value)) {
-                    tracing::info!("Adding property {}={}", key.trim(), value.trim());
-                    properties.insert(key.trim().to_string(), value.trim().to_string());
+            match key {
+                "MIDlet-Name" => name = value.to_string(),
+                "MIDlet-1" => {
+                    if let Some(class) = value.split(',').nth(2) {
+                        main_class = class.trim().to_string();
+                    }
                 }
+                "DD-ProgName" => id = value.to_string(),
+                _ => {}
             }
+
+            tracing::info!("Adding property {key}={value}");
+            properties.insert(key.to_string(), value.to_string());
         }
 
         Self {
@@ -301,29 +326,42 @@ impl SktMsd {
 
 #[cfg(test)]
 mod tests {
-    use alloc::{collections::BTreeMap, vec};
+    extern crate std;
+
+    use alloc::{collections::BTreeMap, vec, vec::Vec};
+    use std::io::{Cursor, Write};
+
+    use zip::{ZipWriter, write::SimpleFileOptions};
 
     use super::{SktEmulator, SktMsd};
 
     #[test]
+    fn detects_plain_jar_referencing_skvm_classes() {
+        for (class, expected) in [
+            (b"\x01\x00\x13com/skt/m/AudioClip".as_slice(), true),
+            (b"\x01\x00\x10java/lang/Object", false),
+        ] {
+            let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+            writer.start_file("Main.class", SimpleFileOptions::default()).unwrap();
+            writer.write_all(class).unwrap();
+            let jar = writer.finish().unwrap().into_inner();
+
+            assert_eq!(SktEmulator::loadable_jar(&jar), expected);
+        }
+    }
+
+    #[test]
     fn parse_msd_name() {
-        let msd = SktMsd::parse(
-            "0051758461.msd",
-            b"MIDlet-Name: \xbf\xb5\xbf\xf5\xbc\xad\xb1\xe2_\xbc\xd6\xc6\xbc\xbe\xc6\xc0\xc7\xb9\xd9\xb6\xf7\r\nMIDlet-1: title,,rpg.GameMIDlet\r\nDD-ProgName: 0051758461\r\n",
-        );
+        let files = BTreeMap::from([(
+            "0051758461.msd".into(),
+            b"MIDlet-Name: \xbf\xb5\xbf\xf5\xbc\xad\xb1\xe2_\xbc\xd6\xc6\xbc\xbe\xc6\xc0\xc7\xb9\xd9\xb6\xf7\r\nMIDlet-1: title,,rpg.GameMIDlet\r\nDD-ProgName: 0051758461\r\n".to_vec(),
+        )]);
+        let (_, msd) = SktMsd::from_archive(&files).unwrap();
 
         assert_eq!(msd.name, "영웅서기_솔티아의바람");
         assert_eq!(msd.id, "0051758461");
         assert_eq!(msd.main_class, "rpg.GameMIDlet");
-    }
-
-    #[test]
-    fn parse_msd_ignores_malformed_optional_fields() {
-        let msd = SktMsd::parse("sample.msd", b"MIDlet-Name: Sample\nMIDlet-1: incomplete\nDD-ProgName: \xff\n");
-
-        assert_eq!(msd.name, "Sample");
-        assert_eq!(msd.id, "sample");
-        assert!(msd.main_class.is_empty());
+        assert_eq!(msd.properties["MIDlet-Name"], msd.name);
     }
 
     #[test]

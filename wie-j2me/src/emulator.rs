@@ -12,7 +12,7 @@ use jvm::{
     runtime::{JavaIoInputStream, JavaLangClassLoader, JavaLangString},
 };
 
-use wie_backend::{DefaultTaskRunner, Emulator, Event, Platform, System, extract_zip};
+use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, Options, Platform, System, extract_zip};
 use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation};
 use wie_midp::classes::net::wie::MIDPKeyCode;
 use wie_util::{Result, WieError};
@@ -72,15 +72,15 @@ impl J2MEEmulator {
         if name.is_empty() { jar_filename.to_owned() } else { name }
     }
 
-    pub fn from_archive(platform: Box<dyn Platform>, files: BTreeMap<String, Vec<u8>>) -> Result<Self> {
+    pub fn from_archive(platform: Box<dyn Platform>, files: BTreeMap<String, Vec<u8>>, options: Options) -> Result<Self> {
         let (Some((_, jad)), Some((jar_filename, jar))) = (Self::archive_entry(&files, ".jad"), Self::archive_entry(&files, ".jar")) else {
             return Err(WieError::FatalError("Missing JAD or JAR in J2ME archive".into()));
         };
 
-        Self::from_jad_jar(platform, jad.clone(), jar_filename.clone(), jar.clone())
+        Self::from_jad_jar(platform, jad.clone(), jar_filename.clone(), jar.clone(), options)
     }
 
-    pub fn from_jad_jar(platform: Box<dyn Platform>, jad: Vec<u8>, jar_filename: String, jar: Vec<u8>) -> Result<Self> {
+    pub fn from_jad_jar(platform: Box<dyn Platform>, jad: Vec<u8>, jar_filename: String, jar: Vec<u8>, options: Options) -> Result<Self> {
         let descriptor = J2MEDescriptor::parse(&jad);
 
         tracing::info!("Loading app {}, mclass {}", descriptor.name, descriptor.main_class_name);
@@ -95,13 +95,21 @@ impl J2MEEmulator {
         let main_class_name = (!descriptor.main_class_name.is_empty()).then_some(descriptor.main_class_name);
 
         let files = [(jar_filename.to_owned(), jar)].into_iter().collect();
-        Self::load(platform, &jar_filename, &id, main_class_name, descriptor.properties, &files)
+        Self::load(
+            platform,
+            &jar_filename,
+            &id,
+            main_class_name,
+            descriptor.properties,
+            &files,
+            options.phone_number,
+        )
     }
 
-    pub fn from_jar(platform: Box<dyn Platform>, jar_filename: &str, jar: Vec<u8>) -> Result<Self> {
+    pub fn from_jar(platform: Box<dyn Platform>, jar_filename: &str, jar: Vec<u8>, options: Options) -> Result<Self> {
         let files = [(jar_filename.to_owned(), jar)].into_iter().collect();
 
-        Self::load(platform, jar_filename, jar_filename, None, BTreeMap::new(), &files)
+        Self::load(platform, jar_filename, jar_filename, None, BTreeMap::new(), &files, options.phone_number)
     }
 
     fn load(
@@ -111,6 +119,7 @@ impl J2MEEmulator {
         main_class_name: Option<String>,
         properties: BTreeMap<String, String>,
         files: &BTreeMap<String, Vec<u8>>,
+        phone_number: Option<String>,
     ) -> Result<Self> {
         let system = System::new(platform, id, id, DefaultTaskRunner);
 
@@ -118,20 +127,22 @@ impl J2MEEmulator {
             system.filesystem().add_virtual(path, data.clone());
         }
 
-        let mut system_clone = system.clone();
+        let system_clone = system.clone();
         let jar_filename = jar_filename.to_owned();
+        let phone_number = phone_number.unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
 
-        system.spawn(async move || Self::do_start(&mut system_clone, jar_filename, properties, main_class_name).await);
+        system.spawn(async move || Self::do_start(&system_clone, jar_filename, properties, main_class_name, &phone_number).await);
 
         Ok(J2MEEmulator { system })
     }
 
     #[tracing::instrument(name = "start", skip_all)]
     async fn do_start(
-        system: &mut System,
+        system: &System,
         jar_filename: String,
         properties: BTreeMap<String, String>,
         main_class_name: Option<String>,
+        phone_number: &str,
     ) -> Result<()> {
         // What the platform reports to a MIDlet follows LG Telecom's ez-java handsets, the J2ME
         // platform of our titles; the values are the ones LG's own emulator carries. Its key codes
@@ -168,6 +179,7 @@ impl J2MEEmulator {
             ("wie.midp.graphics", "mmpp/microedition/lcdui/GraphicsX"),
             ("wie.midp.font.sizes", "6.75:9,7.5:11,10.5:15"),
             ("wie.midp.keymap", key_map.as_str()),
+            ("wie.phoneNumber", phone_number),
         ];
         let descriptor_keys = properties.keys().cloned().collect::<BTreeSet<_>>();
         let properties = properties
@@ -179,7 +191,11 @@ impl J2MEEmulator {
             .chain(properties.iter().map(|(k, v)| (k.as_ref(), v.as_ref())))
             .collect::<Vec<_>>();
 
-        let protos = [wie_midp::get_protos().into(), wie_mmpp::get_protos().into()];
+        let protos = [
+            wie_midp::get_protos().into(),
+            wie_midp_vendor::get_protos().into(),
+            wie_mmpp::get_protos().into(),
+        ];
         let jvm = JvmSupport::new_jvm(system, Some(&jar_filename), Box::new(protos), &properties, RustJavaJvmImplementation).await?;
 
         // The manifest in the JAR carries the suite's attributes and names its MIDlet. Attributes the

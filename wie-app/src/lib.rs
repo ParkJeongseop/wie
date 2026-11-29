@@ -5,13 +5,14 @@ mod database;
 mod filesystem;
 mod library;
 mod runtime;
-mod save_migration;
 #[cfg(not(target_os = "ios"))]
 mod screen;
 mod settings;
 mod store;
 
 use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+#[cfg(desktop)]
+use tauri_plugin_updater::{Result as UpdaterResult, UpdaterExt};
 use tracing_subscriber::layer::SubscriberExt;
 
 use runtime::AppState;
@@ -25,6 +26,15 @@ async fn initialize_advertising(_app: AppHandle) -> Result<&'static str, String>
     }
     #[cfg(desktop)]
     Ok("sponsor")
+}
+
+#[cfg(desktop)]
+async fn update(app: AppHandle) -> UpdaterResult<()> {
+    if let Some(update) = app.updater()?.check().await? {
+        update.download_and_install(|_, _| {}, || {}).await?;
+        app.restart();
+    }
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -50,6 +60,17 @@ pub fn run() {
 
             #[cfg(mobile)]
             app.handle().plugin(tauri_plugin_haptics::init())?;
+            // The update manifest only describes stable releases; nightly and local builds must not be replaced by them.
+            #[cfg(desktop)]
+            if option_env!("ENVIRONMENT") == Some("production") {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+                let app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = update(app).await {
+                        tracing::warn!("Failed to update: {error}");
+                    }
+                });
+            }
             #[cfg(not(target_os = "ios"))]
             let view = screen::NativeView::new(app.get_webview_window("main").ok_or("Main window is unavailable")?)?;
             app.manage(AppState::new(
@@ -69,6 +90,7 @@ pub fn run() {
             runtime::list_apps,
             runtime::import_app,
             runtime::delete_app,
+            runtime::delete_app_storage,
             runtime::read_settings,
             runtime::write_settings,
             runtime::start_app,
@@ -76,6 +98,8 @@ pub fn run() {
             runtime::platform::key_event,
             #[cfg(not(target_os = "ios"))]
             runtime::platform::release_keys,
+            #[cfg(not(target_os = "ios"))]
+            runtime::platform::text_input,
             #[cfg(target_os = "ios")]
             runtime::platform::guest_storage,
             #[cfg(target_os = "ios")]

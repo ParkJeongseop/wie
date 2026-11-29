@@ -1,27 +1,16 @@
-use alloc::vec;
-
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::JavaMethodProto;
-use jvm_types::{ClassAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 // class com.ktf.kfc.GMenuBar: the soft-key bar of a GMenubarForm (미니게임패밀리 links it). Nothing
 // documents its members; they are added as titles are seen to call them.
+#[java_class(name = "com/ktf/kfc/GMenuBar", extends = "org/kwis/msp/lwc/Component", public)]
 pub struct GMenuBar;
 
+#[java_methods]
 impl GMenuBar {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "com/ktf/kfc/GMenuBar",
-            parent_class: Some("org/kwis/msp/lwc/Component"),
-            interfaces: vec![],
-            methods: vec![JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PUBLIC)],
-            fields: vec![],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(constructor, public)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GMenuBar::<init>({this:?})");
 

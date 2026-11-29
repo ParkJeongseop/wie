@@ -2,14 +2,13 @@ use alloc::{string::ToString, vec, vec::Vec};
 
 use futures::TryFutureExt;
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
-use rustjava_runtime::classes::java::lang::Runnable;
+use jvm_class_proto::{java_class, java_methods};
+use rustjava_runtime::classes::java::{lang::Runnable, util::Vector};
 
 use wie_backend::{Event, KeyCode, YieldFuture};
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
-use crate::classes::javax::microedition::midlet::MIDlet;
+use crate::classes::javax::microedition::{lcdui::Display, midlet::MIDlet};
 
 #[repr(i32)]
 #[allow(clippy::enum_variant_names)]
@@ -150,35 +149,17 @@ impl MIDPKeyCode {
 }
 
 // class net.wie.EventQueue
-pub struct EventQueue;
+#[java_class(name = "net/wie/EventQueue", public)]
+pub struct EventQueue {
+    #[field(private, static)]
+    eventQueue: ClassInstanceRef<Self>,
+    #[field(private)]
+    callSeriallyEvents: ClassInstanceRef<Vector>,
+}
 
+#[java_methods]
 impl EventQueue {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "net/wie/EventQueue",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getNextEvent", "([I)V", Self::get_next_event, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("dispatchEvent", "([I)V", Self::dispatch_event, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("callSerially", "(Ljava/lang/Runnable;)V", Self::call_serially, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("dispatchCallbacks", "()V", Self::dispatch_callbacks, MethodAccessFlags::empty()),
-                JavaMethodProto::new(
-                    "getEventQueue",
-                    "()Lnet/wie/EventQueue;",
-                    Self::get_event_queue,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-            ],
-            fields: vec![
-                JavaFieldProto::new("eventQueue", "Lnet/wie/EventQueue;", FieldAccessFlags::PRIVATE | FieldAccessFlags::STATIC),
-                JavaFieldProto::new("callSeriallyEvents", "Ljava/util/Vector;", FieldAccessFlags::PRIVATE),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(constructor, public)]
     async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("net.wie.EventQueue::<init>({this:?})");
 
@@ -198,6 +179,7 @@ impl EventQueue {
     }
 
     // TODO this resembles WIPI's architecture for now, but we need to change it to event listener
+    #[method(public)]
     async fn get_next_event(
         jvm: &Jvm,
         context: &mut WieJvmContext,
@@ -206,21 +188,45 @@ impl EventQueue {
     ) -> JvmResult<()> {
         tracing::debug!("net.wie.EventQueue::getNextEvent({this:?}, {event:?})");
 
+        while !Self::poll_event(jvm, context, &this, &mut event).await? {}
+        Ok(())
+    }
+
+    /// Returns false after an idle wait so a nested loop can check its exit condition.
+    pub async fn poll_event(
+        jvm: &Jvm,
+        context: &mut WieJvmContext,
+        this: &ClassInstanceRef<Self>,
+        event: &mut ClassInstanceRef<Array<i32>>,
+    ) -> JvmResult<bool> {
         let mut pending_timer_events = Vec::new();
-        loop {
+        let received = loop {
             let now = context.system().platform().now();
             let maybe_event = context.system().event_queue().pop();
 
             if let Some(x) = maybe_event {
                 let event_data = match x {
+                    Event::TextInput { key, text } => {
+                        *context.system().dispatched_text() = Some(text);
+                        context.system().event_queue().push(Event::Keyup(key));
+                        vec![
+                            EventQueueEvent::KeyEvent as _,
+                            KeyboardEventType::KeyPressed as _,
+                            MIDPKeyCode::from_key_code(key) as _,
+                            0,
+                        ]
+                    }
                     Event::Redraw => vec![EventQueueEvent::RepaintEvent as _, 0, 0, 0],
                     Event::Repaint => vec![EventQueueEvent::RepaintEvent as _, 1, 0, 0],
-                    Event::Keydown(x) => vec![
-                        EventQueueEvent::KeyEvent as _,
-                        KeyboardEventType::KeyPressed as _,
-                        MIDPKeyCode::from_key_code(x) as _,
-                        0,
-                    ],
+                    Event::Keydown(x) => {
+                        *context.system().dispatched_text() = None;
+                        vec![
+                            EventQueueEvent::KeyEvent as _,
+                            KeyboardEventType::KeyPressed as _,
+                            MIDPKeyCode::from_key_code(x) as _,
+                            0,
+                        ]
+                    }
                     Event::Keyup(x) => vec![
                         EventQueueEvent::KeyEvent as _,
                         KeyboardEventType::KeyReleased as _,
@@ -250,9 +256,9 @@ impl EventQueue {
                     Event::Notify { r#type, param1, param2 } => vec![EventQueueEvent::NotifyEvent as i32, r#type, param1, param2],
                 };
 
-                jvm.store_array(&mut event, 0, event_data).await?;
+                jvm.store_array(event, 0, event_data).await?;
 
-                break;
+                break true;
             } else {
                 // Repaints the application asked for are painted here, after the events and before the
                 // callbacks.
@@ -268,19 +274,18 @@ impl EventQueue {
                 Self::dispatch_callbacks(jvm, context, this.clone()).await?;
                 context.system().sleep(16).await; // TODO we need to wait for events
 
-                for event in pending_timer_events.drain(..) {
-                    context.system().event_queue().push(event);
-                }
+                break false;
             }
-        }
+        };
 
         for event in pending_timer_events {
             context.system().event_queue().push(event);
         }
 
-        Ok(())
+        Ok(received)
     }
 
+    #[method(public)]
     async fn dispatch_event(
         jvm: &Jvm,
         context: &mut WieJvmContext,
@@ -293,7 +298,7 @@ impl EventQueue {
             .get_static_field("javax/microedition/midlet/MIDlet", "currentMIDlet", "Ljavax/microedition/midlet/MIDlet;")
             .await?;
 
-        let display = jvm
+        let display: ClassInstanceRef<Display> = jvm
             .invoke_static(
                 "javax/microedition/lcdui/Display",
                 "getDisplay",
@@ -362,6 +367,7 @@ impl EventQueue {
         Ok(())
     }
 
+    #[method(public, static)]
     async fn get_event_queue(jvm: &Jvm, _context: &mut WieJvmContext) -> JvmResult<ClassInstanceRef<Self>> {
         tracing::debug!("net.wie.EventQueue::getEventQueue()");
 
@@ -379,6 +385,7 @@ impl EventQueue {
         Ok(event_queue)
     }
 
+    #[method(public)]
     async fn call_serially(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -387,15 +394,16 @@ impl EventQueue {
     ) -> JvmResult<()> {
         tracing::debug!("net.wie.EventQueue::callSerially({this:?}, {event:?})");
 
-        let call_serially_events = jvm
+        let call_serially_events: ClassInstanceRef<Vector> = jvm
             .get_field(&this, "net/wie/EventQueue", "callSeriallyEvents", "Ljava/util/Vector;")
             .await?;
         jvm.invoke_virtual(&call_serially_events, "java/util/Vector", "addElement", "(Ljava/lang/Object;)V", (event,))
             .await
     }
 
+    #[method]
     async fn dispatch_callbacks(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
-        let events = jvm
+        let events: ClassInstanceRef<Vector> = jvm
             .get_field(&this, "net/wie/EventQueue", "callSeriallyEvents", "Ljava/util/Vector;")
             .await?;
         let count: i32 = jvm.invoke_virtual(&events, "java/util/Vector", "size", "()I", ()).await?;
@@ -413,31 +421,38 @@ impl EventQueue {
 
 #[cfg(test)]
 mod test {
-    use alloc::{boxed::Box, sync::Arc, vec};
+    use alloc::{boxed::Box, sync::Arc};
     use core::sync::atomic::{AtomicBool, Ordering};
 
     use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult};
-    use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-    use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+    use jvm_class_proto::{java_class, java_methods};
 
     use test_utils::{TestClock, TestPlatform, run_jvm_test_with_system};
     use wie_backend::{DefaultTaskRunner, Event, KeyCode, System};
-    use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation, WieJavaClassProto, WieJvmContext};
+    use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation, WieJvmContext};
     use wie_util::Result;
 
     use crate::{
         classes::javax::microedition::{
-            lcdui::{Display, Graphics, Image},
+            lcdui::{Graphics, Image},
             midlet::MIDlet,
         },
         get_protos,
     };
 
-    use super::{EventQueue, EventQueueEvent};
+    use super::{EventQueue, EventQueueEvent, KeyboardEventType};
 
-    struct IdleCallback;
+    #[java_class(name = "net/wie/IdleCallback", implements("java/lang/Runnable"), public)]
+    struct IdleCallback {
+        #[field(private)]
+        count: i32,
+        #[field(private)]
+        lastRun: i64,
+    }
 
+    #[java_methods]
     impl IdleCallback {
+        #[method(public)]
         async fn run(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
             let count: i32 = jvm.get_field(&this, "net/wie/IdleCallback", "count", "I").await?;
             let now = context.system().platform().now().raw() as i64;
@@ -446,7 +461,7 @@ mod test {
                 assert!(now - last_run >= 16, "idle callbacks must retain the timed wait");
                 context.system().event_queue().push(Event::Keydown(KeyCode::NUM1));
             } else {
-                let queue = jvm
+                let queue: ClassInstanceRef<EventQueue> = jvm
                     .invoke_static("net/wie/EventQueue", "getEventQueue", "()Lnet/wie/EventQueue;", ())
                     .await?;
                 let _: () = jvm
@@ -460,19 +475,8 @@ mod test {
 
     #[test]
     fn recurring_callback_waits_while_the_backend_queue_is_empty() -> Result<()> {
-        let callback_proto = WieJavaClassProto {
-            name: "net/wie/IdleCallback",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec!["java/lang/Runnable"],
-            methods: vec![JavaMethodProto::new("run", "()V", IdleCallback::run, MethodAccessFlags::PUBLIC)],
-            fields: vec![
-                JavaFieldProto::new("count", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("lastRun", "J", FieldAccessFlags::PRIVATE),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        };
         let clock = TestClock::new();
-        let mut system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner);
         let completed = Arc::new(AtomicBool::new(false));
         let completed_task = completed.clone();
         let system_task = system.clone();
@@ -481,12 +485,12 @@ mod test {
             let jvm = JvmSupport::new_jvm(
                 &system_task,
                 None,
-                Box::new([get_protos().into(), Box::new([callback_proto])]),
+                Box::new([get_protos().into(), Box::new([IdleCallback::as_proto()])]),
                 &[],
                 RustJavaJvmImplementation,
             )
             .await?;
-            let queue = jvm
+            let queue: ClassInstanceRef<EventQueue> = jvm
                 .invoke_static("net/wie/EventQueue", "getEventQueue", "()Lnet/wie/EventQueue;", ())
                 .await
                 .unwrap();
@@ -519,9 +523,97 @@ mod test {
         Ok(())
     }
 
-    struct PaintedCanvas;
+    #[java_class(
+        name = "net/wie/RecurringCallback",
+        extends = "javax/microedition/lcdui/Canvas",
+        implements("java/lang/Runnable"),
+        public
+    )]
+    struct RecurringCallback {
+        #[field(private)]
+        count: i32,
+        #[field(private)]
+        paintCount: i32,
+        #[field(private)]
+        repeat: bool,
+        #[field(private)]
+        repaintOnPaint: bool,
+    }
 
+    #[java_methods]
+    impl RecurringCallback {
+        #[method(protected)]
+        async fn paint(
+            jvm: &Jvm,
+            _context: &mut WieJvmContext,
+            mut this: ClassInstanceRef<Self>,
+            graphics: ClassInstanceRef<Graphics>,
+        ) -> JvmResult<()> {
+            let paint_count: i32 = jvm.get_field(&this, "net/wie/RecurringCallback", "paintCount", "I").await?;
+            jvm.put_field(&mut this, "net/wie/RecurringCallback", "paintCount", "I", paint_count + 1)
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "setColor", "(I)V", (0x22aa44,))
+                .await?;
+            if jvm.get_field::<bool>(&this, "net/wie/RecurringCallback", "repaintOnPaint", "Z").await? {
+                let _: () = jvm.invoke_virtual(&this, "javax/microedition/lcdui/Canvas", "repaint", "()V", ()).await?;
+            }
+            jvm.invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "fillRect", "(IIII)V", (0, 0, 1, 1))
+                .await
+        }
+
+        #[method(public)]
+        async fn run(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+            let count: i32 = jvm.get_field(&this, "net/wie/RecurringCallback", "count", "I").await?;
+            let mut graphics: ClassInstanceRef<Graphics> = jvm
+                .invoke_static(
+                    "javax/microedition/lcdui/Display",
+                    "getScreenGraphics",
+                    "()Ljavax/microedition/lcdui/Graphics;",
+                    (),
+                )
+                .await?;
+            let image = Graphics::image(jvm, &mut graphics).await?;
+            let pixel = Image::image(jvm, &image).await?.get_pixel(0, 0);
+            assert_eq!(
+                (pixel.r, pixel.g, pixel.b),
+                (0x22, 0xaa, 0x44),
+                "pending Canvas paint must finish before run"
+            );
+            jvm.put_field(&mut this, "net/wie/RecurringCallback", "count", "I", count + 1).await?;
+            if jvm.get_field::<bool>(&this, "net/wie/RecurringCallback", "repeat", "Z").await? {
+                let _: () = jvm.invoke_virtual(&this, "javax/microedition/lcdui/Canvas", "repaint", "()V", ()).await?;
+                let queue: ClassInstanceRef<EventQueue> = jvm
+                    .invoke_static("net/wie/EventQueue", "getEventQueue", "()Lnet/wie/EventQueue;", ())
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(&queue, "net/wie/EventQueue", "callSerially", "(Ljava/lang/Runnable;)V", (this,))
+                    .await?;
+            }
+            Ok(())
+        }
+    }
+
+    #[java_class(name = "net/wie/QueueTestMidlet", extends = "javax/microedition/midlet/MIDlet", public)]
+    struct QueueTestMidlet;
+
+    #[java_methods]
+    impl QueueTestMidlet {}
+
+    #[java_class(
+        name = "net/wie/PaintedCanvas",
+        extends = "javax/microedition/lcdui/Canvas",
+        implements("java/lang/Runnable"),
+        public
+    )]
+    struct PaintedCanvas {
+        #[field(private)]
+        paintCount: i32,
+    }
+
+    #[java_methods]
     impl PaintedCanvas {
+        #[method(protected)]
         async fn paint(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
@@ -533,6 +625,7 @@ mod test {
                 .await
         }
 
+        #[method(public)]
         async fn run(_jvm: &Jvm, context: &mut WieJvmContext, _this: ClassInstanceRef<Self>) -> JvmResult<()> {
             context.system().event_queue().push(Event::Keydown(KeyCode::NUM1));
             Ok(())
@@ -541,32 +634,8 @@ mod test {
 
     #[test]
     fn repaint_is_painted_once_without_a_host_redraw() -> Result<()> {
-        let canvas_proto = WieJavaClassProto {
-            name: "net/wie/PaintedCanvas",
-            parent_class: Some("javax/microedition/lcdui/Canvas"),
-            interfaces: vec!["java/lang/Runnable"],
-            methods: vec![
-                JavaMethodProto::new("run", "()V", PaintedCanvas::run, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "paint",
-                    "(Ljavax/microedition/lcdui/Graphics;)V",
-                    PaintedCanvas::paint,
-                    MethodAccessFlags::PROTECTED,
-                ),
-            ],
-            fields: vec![JavaFieldProto::new("paintCount", "I", FieldAccessFlags::PRIVATE)],
-            access_flags: ClassAccessFlags::PUBLIC,
-        };
-        let midlet_proto = WieJavaClassProto {
-            name: "net/wie/QueueTestMidlet",
-            parent_class: Some("javax/microedition/midlet/MIDlet"),
-            interfaces: vec![],
-            methods: vec![],
-            fields: vec![],
-            access_flags: ClassAccessFlags::PUBLIC,
-        };
         let clock = TestClock::new();
-        let mut system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::with_clock(clock.clone())), "", "", DefaultTaskRunner);
         let completed = Arc::new(AtomicBool::new(false));
         let completed_task = completed.clone();
         let system_task = system.clone();
@@ -575,12 +644,12 @@ mod test {
             let jvm = JvmSupport::new_jvm(
                 &system_task,
                 None,
-                Box::new([get_protos().into(), Box::new([canvas_proto, midlet_proto])]),
+                Box::new([get_protos().into(), Box::new([PaintedCanvas::as_proto(), QueueTestMidlet::as_proto()])]),
                 &[],
                 RustJavaJvmImplementation,
             )
             .await?;
-            let queue = jvm
+            let queue: ClassInstanceRef<EventQueue> = jvm
                 .invoke_static("net/wie/EventQueue", "getEventQueue", "()Lnet/wie/EventQueue;", ())
                 .await
                 .unwrap();
@@ -659,101 +728,13 @@ mod test {
         Ok(())
     }
 
-    struct RecurringCallback;
-
-    impl RecurringCallback {
-        async fn paint(
-            jvm: &Jvm,
-            _context: &mut WieJvmContext,
-            mut this: ClassInstanceRef<Self>,
-            graphics: ClassInstanceRef<Graphics>,
-        ) -> JvmResult<()> {
-            let paint_count: i32 = jvm.get_field(&this, "net/wie/RecurringCallback", "paintCount", "I").await?;
-            jvm.put_field(&mut this, "net/wie/RecurringCallback", "paintCount", "I", paint_count + 1)
-                .await?;
-            let _: () = jvm
-                .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "setColor", "(I)V", (0x22aa44,))
-                .await?;
-            if jvm.get_field::<bool>(&this, "net/wie/RecurringCallback", "repaintOnPaint", "Z").await? {
-                let _: () = jvm.invoke_virtual(&this, "javax/microedition/lcdui/Canvas", "repaint", "()V", ()).await?;
-            }
-            jvm.invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "fillRect", "(IIII)V", (0, 0, 1, 1))
-                .await
-        }
-
-        async fn run(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
-            let count: i32 = jvm.get_field(&this, "net/wie/RecurringCallback", "count", "I").await?;
-            let display: ClassInstanceRef<Display> = jvm
-                .get_field(
-                    &this,
-                    "javax/microedition/lcdui/Displayable",
-                    "currentDisplay",
-                    "Ljavax/microedition/lcdui/Display;",
-                )
-                .await?;
-            let mut graphics: ClassInstanceRef<Graphics> = jvm
-                .invoke_virtual(
-                    &display,
-                    "javax/microedition/lcdui/Display",
-                    "getScreenGraphics",
-                    "()Ljavax/microedition/lcdui/Graphics;",
-                    (),
-                )
-                .await?;
-            let image = Graphics::image(jvm, &mut graphics).await?;
-            let pixel = Image::image(jvm, &image).await?.get_pixel(0, 0);
-            assert_eq!(
-                (pixel.r, pixel.g, pixel.b),
-                (0x22, 0xaa, 0x44),
-                "pending Canvas paint must finish before run"
-            );
-            jvm.put_field(&mut this, "net/wie/RecurringCallback", "count", "I", count + 1).await?;
-            if jvm.get_field::<bool>(&this, "net/wie/RecurringCallback", "repeat", "Z").await? {
-                let _: () = jvm.invoke_virtual(&this, "javax/microedition/lcdui/Canvas", "repaint", "()V", ()).await?;
-                let queue: ClassInstanceRef<EventQueue> = jvm
-                    .invoke_static("net/wie/EventQueue", "getEventQueue", "()Lnet/wie/EventQueue;", ())
-                    .await?;
-                let _: () = jvm
-                    .invoke_virtual(&queue, "net/wie/EventQueue", "callSerially", "(Ljava/lang/Runnable;)V", (this,))
-                    .await?;
-            }
-            Ok(())
-        }
-    }
-
     #[test]
     fn input_precedes_recurring_callbacks_and_pending_paint() -> Result<()> {
-        let callback_proto = WieJavaClassProto {
-            name: "net/wie/RecurringCallback",
-            parent_class: Some("javax/microedition/lcdui/Canvas"),
-            interfaces: vec!["java/lang/Runnable"],
-            methods: vec![
-                JavaMethodProto::new("run", "()V", RecurringCallback::run, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "paint",
-                    "(Ljavax/microedition/lcdui/Graphics;)V",
-                    RecurringCallback::paint,
-                    MethodAccessFlags::PROTECTED,
-                ),
-            ],
-            fields: vec![
-                JavaFieldProto::new("count", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("paintCount", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("repeat", "Z", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("repaintOnPaint", "Z", FieldAccessFlags::PRIVATE),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        };
-        let midlet_proto = WieJavaClassProto {
-            name: "net/wie/QueueTestMidlet",
-            parent_class: Some("javax/microedition/midlet/MIDlet"),
-            interfaces: vec![],
-            methods: vec![],
-            fields: vec![],
-            access_flags: ClassAccessFlags::PUBLIC,
-        };
         run_jvm_test_with_system(
-            Box::new([get_protos().into(), Box::new([callback_proto, midlet_proto])]),
+            Box::new([
+                get_protos().into(),
+                Box::new([RecurringCallback::as_proto(), QueueTestMidlet::as_proto()]),
+            ]),
             Box::new(TestPlatform::new()),
             |jvm, system| async move {
                 let queue: ClassInstanceRef<EventQueue> = jvm
@@ -801,25 +782,32 @@ mod test {
                     )
                     .await?;
                 system.event_queue().push(Event::Redraw);
-                system.event_queue().push(Event::Keydown(KeyCode::NUM1));
-                system.event_queue().push(Event::Keyup(KeyCode::NUM1));
+                for text in ["ab", "b"] {
+                    system.event_queue().push(Event::TextInput {
+                        key: KeyCode::NUM1,
+                        text: text.into(),
+                    });
+                }
                 let event: ClassInstanceRef<Array<i32>> = jvm.instantiate_array("I", 4).await?.into();
-                let _: () = jvm
-                    .invoke_virtual(&queue, "net/wie/EventQueue", "getNextEvent", "([I)V", (event.clone(),))
-                    .await?;
-                assert_eq!(jvm.load_array::<i32>(&event, 0, 1).await?, [EventQueueEvent::KeyEvent as i32]);
-                assert_eq!(jvm.get_field::<i32>(&callback, "net/wie/RecurringCallback", "count", "I").await?, 0);
-                let _: () = jvm
-                    .invoke_virtual(&queue, "net/wie/EventQueue", "getNextEvent", "([I)V", (event.clone(),))
-                    .await?;
-                assert_eq!(jvm.load_array::<i32>(&event, 0, 4).await?, [EventQueueEvent::KeyEvent as i32, 2, 49, 0]);
-                assert_eq!(jvm.get_field::<i32>(&callback, "net/wie/RecurringCallback", "count", "I").await?, 0);
-
+                for text in ["ab", "b"] {
+                    for kind in [KeyboardEventType::KeyPressed, KeyboardEventType::KeyReleased] {
+                        let _: () = jvm
+                            .invoke_virtual(&queue, "net/wie/EventQueue", "getNextEvent", "([I)V", (event.clone(),))
+                            .await?;
+                        assert_eq!(
+                            jvm.load_array::<i32>(&event, 0, 4).await?,
+                            [EventQueueEvent::KeyEvent as i32, kind as i32, 49, 0]
+                        );
+                        assert_eq!(system.dispatched_text().as_deref(), Some(text));
+                        assert_eq!(jvm.get_field::<i32>(&callback, "net/wie/RecurringCallback", "count", "I").await?, 0);
+                    }
+                }
                 system.event_queue().push(Event::Keydown(KeyCode::NUM2));
                 let _: () = jvm
                     .invoke_virtual(&queue, "net/wie/EventQueue", "getNextEvent", "([I)V", (event.clone(),))
                     .await?;
                 assert_eq!(jvm.load_array::<i32>(&event, 0, 4).await?, [EventQueueEvent::KeyEvent as i32, 1, 50, 0]);
+                assert!(system.dispatched_text().is_none());
                 assert_eq!(jvm.get_field::<i32>(&callback, "net/wie/RecurringCallback", "count", "I").await?, 0);
 
                 system.event_queue().push(Event::Keydown(KeyCode::NUM3));

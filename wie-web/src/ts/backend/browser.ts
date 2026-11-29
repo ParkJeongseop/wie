@@ -1,9 +1,11 @@
-import { extractAppMetadata, migrateSaves } from "@pkg";
+import { extractAppMetadata } from "@pkg";
 
 import { AppLibraryStore } from "../app_library_store";
 import type { LibraryApp, Wie } from "../backend";
 import { configStore } from "../config_store";
+import { openFilesystemStore } from "../filesystem_store";
 import { t } from "../i18n";
+import { IndexedDBStore } from "../indexed_db_store";
 import { setMasterVolume, setPcmVolume } from "../midi";
 import { startWasmSession } from "./wasm";
 
@@ -42,6 +44,11 @@ export const initializeWie = async (): Promise<Wie> => {
     deleteApp(id) {
       return store.delete(id);
     },
+    async deleteAppStorage(id) {
+      const [files, records] = await Promise.all([openFilesystemStore(), IndexedDBStore.open(`wie_${id}`, `wie_${id}`)]);
+      // IndexedDB sorts arrays after strings: file keys are [pid, path], and record keys are strings or arrays.
+      await Promise.all([files.delete(IDBKeyRange.bound([id], [id, []])), records.delete(IDBKeyRange.lowerBound(""))]);
+    },
     async readSettings() {
       return {
         midiVolume: configStore.get("midiVolume"),
@@ -68,10 +75,9 @@ export const initializeWie = async (): Promise<Wie> => {
       if (!app || !archive) throw new Error(t("appFileMissing"));
       if (!fontResponse.ok) throw new Error(`Failed to load font: ${fontResponse.status} ${fontResponse.statusText}`);
       const fontData = new Uint8Array(await fontResponse.arrayBuffer());
-      await migrateSaves(app.filename, archive, app.id);
       setMasterVolume(settings.midiVolume);
       setPcmVolume(settings.pcmVolume);
-      return startWasmSession(app.filename, archive, fontData, onEvent);
+      return startWasmSession(app.id, app.filename, archive, fontData, onEvent);
     },
   };
   return backend;

@@ -1,16 +1,18 @@
-use alloc::{string::String as RustString, vec, vec::Vec};
+use alloc::{string::String as RustString, vec::Vec};
 
 use jvm::{ClassInstanceRef, JavaError, JavaValue, Jvm, Result as JvmResult, runtime::JavaLangString};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::{Runnable, String as JavaString};
 
 use wie_backend::{Event, text_layout::wrap};
-use wie_jvm_support::{JvmSupport, WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::{JvmSupport, WieJvmContext};
 
-use crate::classes::javax::microedition::{
-    lcdui::{Alert, Displayable, Graphics, Image, Ticker},
-    midlet::MIDlet,
+use crate::classes::{
+    javax::microedition::{
+        lcdui::{Alert, Displayable, Graphics, Image, Item, Ticker},
+        midlet::MIDlet,
+    },
+    net::wie::EventQueue,
 };
 
 const FONT_HEIGHT: i32 = 12;
@@ -18,7 +20,6 @@ const TITLE_HORIZONTAL_PADDING: i32 = 4;
 const TITLE_VERTICAL_PADDING: i32 = 2;
 const TICKER_HEIGHT: i32 = 16;
 const TICKER_INTERVAL_MS: u64 = 100;
-const SOFTKEY_HEIGHT: i32 = 18;
 
 const TITLE_BACKGROUND: i32 = 0x263746;
 const WHITE: i32 = 0xffffff;
@@ -39,144 +40,60 @@ struct ChromeLayout {
 }
 
 // class javax.microedition.lcdui.Display
-pub struct Display;
+#[java_class(name = "javax/microedition/lcdui/Display", public)]
+pub struct Display {
+    #[field(private)]
+    isInFullScreenMode: bool,
+    #[field(private)]
+    currentDisplayable: ClassInstanceRef<Displayable>,
+    // the Canvas that was on screen at the last paint
+    #[field(private)]
+    shownCanvas: ClassInstanceRef<Displayable>,
+    #[field(private, static)]
+    screenImage: ClassInstanceRef<Image>,
+    #[field(private, static)]
+    screenGraphics: ClassInstanceRef<Graphics>,
+    #[field(private)]
+    width: i32,
+    #[field(private)]
+    height: i32,
+    #[field(private)]
+    paintDisabled: bool,
+    #[field(private)]
+    repaintPending: bool,
+    #[field(private)]
+    painting: bool,
+    #[field(private)]
+    repaintLeft: i32,
+    #[field(private)]
+    repaintTop: i32,
+    #[field(private)]
+    repaintRight: i32,
+    #[field(private)]
+    repaintBottom: i32,
+    #[field(private)]
+    alertGeneration: i32,
+    #[field(private)]
+    tickerGeneration: i32,
+    // the rows at the bottom of the display that the handset keeps for its own soft keys
+    #[field(private, static)]
+    softkeyBand: i32,
+}
 
+#[java_methods]
 impl Display {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "javax/microedition/lcdui/Display",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<clinit>", "()V", Self::cl_init, MethodAccessFlags::STATIC),
-                JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::empty()),
-                JavaMethodProto::new(
-                    "setCurrent",
-                    "(Ljavax/microedition/lcdui/Displayable;)V",
-                    Self::set_current,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new(
-                    "setCurrent",
-                    "(Ljavax/microedition/lcdui/Alert;Ljavax/microedition/lcdui/Displayable;)V",
-                    Self::set_current_alert,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new(
-                    "getCurrent",
-                    "()Ljavax/microedition/lcdui/Displayable;",
-                    Self::get_current,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new("isColor", "()Z", Self::is_color, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("numColors", "()I", Self::num_colors, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getWidth", "()I", Self::get_width, MethodAccessFlags::empty()),
-                JavaMethodProto::new("getHeight", "()I", Self::get_height, MethodAccessFlags::empty()),
-                JavaMethodProto::new("callSerially", "(Ljava/lang/Runnable;)V", Self::call_serially, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("vibrate", "(I)Z", Self::vibrate, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "getDisplay",
-                    "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;",
-                    Self::get_display,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                // wie private methods...
-                JavaMethodProto::new(
-                    "transition",
-                    "(Ljavax/microedition/lcdui/Displayable;)V",
-                    Self::transition,
-                    MethodAccessFlags::empty(),
-                ),
-                JavaMethodProto::new("alertChanged", "()V", Self::alert_changed, MethodAccessFlags::empty()),
-                JavaMethodProto::new("tickerChanged", "()V", Self::ticker_changed, MethodAccessFlags::empty()),
-                JavaMethodProto::new(
-                    "getVisibleTicker",
-                    "()Ljavax/microedition/lcdui/Ticker;",
-                    Self::visible_ticker,
-                    MethodAccessFlags::empty(),
-                ),
-                JavaMethodProto::new(
-                    "getScreenGraphics",
-                    "()Ljavax/microedition/lcdui/Graphics;",
-                    Self::screen_graphics,
-                    MethodAccessFlags::empty(),
-                ),
-                JavaMethodProto::new(
-                    "getContentHeight",
-                    "(Ljavax/microedition/lcdui/Displayable;II)I",
-                    Self::get_content_height,
-                    MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new("serviceRepaints", "()V", Self::service_repaints, MethodAccessFlags::empty()),
-                JavaMethodProto::new("handlePaintEvent", "()V", Self::handle_paint_event, MethodAccessFlags::empty()),
-                JavaMethodProto::new("handleKeyEvent", "(II)V", Self::handle_key_event, MethodAccessFlags::empty()),
-                JavaMethodProto::new("handleNotifyEvent", "(III)V", Self::handle_notify_event, MethodAccessFlags::empty()),
-                JavaMethodProto::new("handleAlertTimeout", "(I)V", Self::handle_alert_timeout, MethodAccessFlags::empty()),
-                JavaMethodProto::new("handleTickerTick", "(I)V", Self::handle_ticker_tick, MethodAccessFlags::empty()),
-                JavaMethodProto::new("setFullscreen", "(Z)V", Self::set_fullscreen, MethodAccessFlags::empty()),
-                JavaMethodProto::new("repaint", "(IIII)V", Self::repaint, MethodAccessFlags::empty()),
-                JavaMethodProto::new("disablePaint", "()V", Self::disable_paint, MethodAccessFlags::empty()),
-            ],
-            fields: vec![
-                JavaFieldProto::new("isInFullScreenMode", "Z", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("currentDisplayable", "Ljavax/microedition/lcdui/Displayable;", FieldAccessFlags::PRIVATE),
-                // the Canvas that was on screen at the last paint
-                JavaFieldProto::new("shownCanvas", "Ljavax/microedition/lcdui/Displayable;", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("screenImage", "Ljavax/microedition/lcdui/Image;", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("screenGraphics", "Ljavax/microedition/lcdui/Graphics;", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("width", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("height", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("paintDisabled", "Z", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("repaintPending", "Z", FieldAccessFlags::PRIVATE),
-                // what the pending repaint is for; a negative size is all of the display
-                JavaFieldProto::new("repaintX", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("repaintY", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("repaintWidth", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("repaintHeight", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("alertGeneration", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("tickerGeneration", "I", FieldAccessFlags::PRIVATE),
-                // the rows at the bottom of the display that the handset keeps for its own soft keys
-                JavaFieldProto::new("softkeyBand", "I", FieldAccessFlags::PRIVATE | FieldAccessFlags::STATIC),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
+    #[method(static_initializer)]
+    async fn cl_init(jvm: &Jvm, context: &mut WieJvmContext) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.lcdui.Display::<clinit>()");
 
-    /// A handset that keeps the bottom rows of its display for its own soft keys reports a Canvas
-    /// without them, yet lets the Canvas draw on all of the display. A platform with such handsets
-    /// gives the number of rows in the `wie.midp.softkeyBand` system property.
-    async fn cl_init(jvm: &Jvm, _context: &mut WieJvmContext) -> JvmResult<()> {
-        tracing::debug!("javax.microedition.lcdui.Display::<clinit>");
-
-        let key = JavaLangString::from_rust_string(jvm, "wie.midp.softkeyBand").await?;
-        let value: ClassInstanceRef<JavaString> = jvm
-            .invoke_static("java/lang/System", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", (key,))
-            .await?;
-        let rows: i32 = if value.is_null() {
-            0
-        } else {
-            JavaLangString::to_rust_string(jvm, &value).await?.trim().parse().unwrap_or(0)
-        };
-
-        jvm.put_static_field("javax/microedition/lcdui/Display", "softkeyBand", "I", rows).await
-    }
-
-    async fn init(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
-        tracing::debug!("javax.microedition.lcdui.Display::<init>({this:?})");
-
-        let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-
+        // Vendor APIs can access the shared screen before a MIDlet is constructed.
         let (width, height) = {
             let platform = context.system().platform();
             let screen = platform.screen();
             (screen.width() as i32, screen.height() as i32)
         };
 
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "width", "I", width).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "height", "I", height)
-            .await?;
-
-        let screen_image = jvm
+        let screen_image: ClassInstanceRef<Image> = jvm
             .invoke_static(
                 "javax/microedition/lcdui/Image",
                 "createImage",
@@ -194,16 +111,14 @@ impl Display {
             )
             .await?;
 
-        jvm.put_field(
-            &mut this,
+        jvm.put_static_field(
             "javax/microedition/lcdui/Display",
             "screenImage",
             "Ljavax/microedition/lcdui/Image;",
             screen_image,
         )
         .await?;
-        jvm.put_field(
-            &mut this,
+        jvm.put_static_field(
             "javax/microedition/lcdui/Display",
             "screenGraphics",
             "Ljavax/microedition/lcdui/Graphics;",
@@ -211,9 +126,41 @@ impl Display {
         )
         .await?;
 
+        // A handset that keeps the bottom rows of its display for its own soft keys reports a Canvas
+        // without them, yet lets the Canvas draw on all of the display. A platform with such handsets
+        // gives the number of rows in the `wie.midp.softkeyBand` system property.
+        let key = JavaLangString::from_rust_string(jvm, "wie.midp.softkeyBand").await?;
+        let value: ClassInstanceRef<JavaString> = jvm
+            .invoke_static("java/lang/System", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", (key,))
+            .await?;
+        let rows: i32 = if value.is_null() {
+            0
+        } else {
+            JavaLangString::to_rust_string(jvm, &value).await?.trim().parse().unwrap_or(0)
+        };
+
+        jvm.put_static_field("javax/microedition/lcdui/Display", "softkeyBand", "I", rows).await
+    }
+
+    #[method(constructor)]
+    async fn init(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.lcdui.Display::<init>({this:?})");
+
+        let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
+        let (width, height) = {
+            let platform = context.system().platform();
+            let screen = platform.screen();
+            (screen.width() as i32, screen.height() as i32)
+        };
+        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "width", "I", width).await?;
+        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "height", "I", height)
+            .await?;
+
         Ok(())
     }
 
+    // wie private
+    #[method(static)]
     async fn get_content_height(
         jvm: &Jvm,
         context: &mut WieJvmContext,
@@ -300,7 +247,21 @@ impl Display {
             )
         };
 
-        let softkey_height = if command_count > 0 { SOFTKEY_HEIGHT.min(height) } else { 0 };
+        let softkey_height = if command_count > 0 {
+            let mut command_height = 18;
+            if jvm.is_instance(&***displayable, "javax/microedition/lcdui/Canvas") {
+                let key = JavaLangString::from_rust_string(jvm, "m.SK_VM").await?;
+                let version: ClassInstanceRef<JavaString> = jvm
+                    .invoke_static("java/lang/System", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", (key,))
+                    .await?;
+                if !version.is_null() {
+                    command_height = 16;
+                }
+            }
+            command_height.min(height)
+        } else {
+            0
+        };
         let ticker_height = if ticker.is_null() {
             0
         } else {
@@ -329,19 +290,7 @@ impl Display {
         })
     }
 
-    async fn is_color(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<bool> {
-        tracing::debug!("javax.microedition.lcdui.Display::isColor({this:?})");
-
-        Ok(true)
-    }
-
-    async fn num_colors(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
-        tracing::debug!("javax.microedition.lcdui.Display::numColors({this:?})");
-
-        // 16-bit colour, the depth of the handsets these titles shipped on
-        Ok(65536)
-    }
-
+    #[method]
     async fn get_width(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.lcdui.Display::getWidth({this:?})");
 
@@ -350,6 +299,7 @@ impl Display {
         Ok(width)
     }
 
+    #[method]
     async fn get_height(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.lcdui.Display::getHeight({this:?})");
 
@@ -358,6 +308,7 @@ impl Display {
         Ok(height)
     }
 
+    #[method(public)]
     async fn call_serially(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -366,7 +317,7 @@ impl Display {
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::callSerially({this:?}, {event:?})");
 
-        let event_queue = jvm
+        let event_queue: ClassInstanceRef<EventQueue> = jvm
             .invoke_static("net/wie/EventQueue", "getEventQueue", "()Lnet/wie/EventQueue;", ())
             .await?;
         let _: () = jvm
@@ -376,6 +327,7 @@ impl Display {
         Ok(())
     }
 
+    #[method(public)]
     async fn set_current(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -423,6 +375,7 @@ impl Display {
         .await
     }
 
+    #[method(name = "setCurrent", public)]
     async fn set_current_alert(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -460,6 +413,8 @@ impl Display {
         .await
     }
 
+    // wie private
+    #[method]
     async fn transition(
         jvm: &Jvm,
         context: &mut WieJvmContext,
@@ -508,13 +463,14 @@ impl Display {
         )
         .await?;
 
+        // Canvas.showNotify and hideNotify are not called from here but with the next paint (see
+        // notify_visibility): a MIDlet goes on setting up what its showNotify uses after it has made
+        // the Canvas current.
         if displayable.is_null() {
             jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "isInFullScreenMode", "Z", false)
                 .await?;
-            let width: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "width", "I").await?;
-            let height: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "height", "I").await?;
             return jvm
-                .invoke_virtual(&this, "javax/microedition/lcdui/Display", "repaint", "(IIII)V", (0, 0, width, height))
+                .invoke_virtual(&this, "javax/microedition/lcdui/Display", "repaint", "(IIII)V", (0, 0, -1, -1))
                 .await;
         }
 
@@ -536,15 +492,22 @@ impl Display {
         jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "isInFullScreenMode", "Z", fullscreen_mode)
             .await?;
 
-        let width: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "width", "I").await?;
-        let height: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "height", "I").await?;
+        // App callbacks may throw; the screen switch still has to complete before the error is reported.
         let notification_result: JvmResult<()> = jvm
             .invoke_virtual(&displayable, "javax/microedition/lcdui/Displayable", "notifySizeChanged", "()V", ())
             .await;
+        // A callback can switch screens again. A switch to another screen has already completed, so this one stops here.
+        if !Self::is_current(jvm, &this, &displayable).await? {
+            return notification_result;
+        }
+        // A nested switch to this same screen found it unattached and left its activation to this transition,
+        // which continues under the generations that switch started.
+        let alert_generation: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "alertGeneration", "I").await?;
+        let ticker_generation: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "tickerGeneration", "I").await?;
         let timer_result = Self::schedule_alert_timeout(jvm, context, this.clone(), alert_generation).await;
         let ticker_result = Self::schedule_ticker_tick(jvm, context, this.clone(), ticker_generation).await;
         let repaint_result: JvmResult<()> = jvm
-            .invoke_virtual(&this, "javax/microedition/lcdui/Display", "repaint", "(IIII)V", (0, 0, width, height))
+            .invoke_virtual(&this, "javax/microedition/lcdui/Display", "repaint", "(IIII)V", (0, 0, -1, -1))
             .await;
         notification_result?;
         timer_result?;
@@ -552,6 +515,23 @@ impl Display {
         repaint_result?;
 
         Ok(())
+    }
+
+    async fn is_current(jvm: &Jvm, this: &ClassInstanceRef<Self>, displayable: &ClassInstanceRef<Displayable>) -> JvmResult<bool> {
+        let current: ClassInstanceRef<Displayable> = jvm
+            .get_field(
+                this,
+                "javax/microedition/lcdui/Display",
+                "currentDisplayable",
+                "Ljavax/microedition/lcdui/Displayable;",
+            )
+            .await?;
+
+        Ok(if current.is_null() || displayable.is_null() {
+            current.is_null() && displayable.is_null()
+        } else {
+            current.identity() == displayable.identity()
+        })
     }
 
     /// Tells Canvases that the displayable on screen changed since the last paint: `hideNotify` to
@@ -677,6 +657,7 @@ impl Display {
         Ok(())
     }
 
+    #[method]
     async fn alert_changed(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::alertChanged({this:?})");
 
@@ -687,6 +668,8 @@ impl Display {
         Self::schedule_alert_timeout(jvm, context, this, generation).await
     }
 
+    // wie private
+    #[method(name = "getVisibleTicker")]
     async fn visible_ticker(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Ticker>> {
         tracing::debug!("javax.microedition.lcdui.Display::getVisibleTicker({this:?})");
 
@@ -730,6 +713,7 @@ impl Display {
         .await
     }
 
+    #[method]
     async fn ticker_changed(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::tickerChanged({this:?})");
 
@@ -801,6 +785,7 @@ impl Display {
         Ok(())
     }
 
+    #[method]
     async fn handle_ticker_tick(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, generation: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::handleTickerTick({this:?}, {generation})");
 
@@ -836,6 +821,7 @@ impl Display {
         Self::schedule_ticker_tick(jvm, context, this, generation).await
     }
 
+    #[method(public)]
     async fn get_current(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Displayable>> {
         tracing::debug!("javax.microedition.lcdui.Display::getCurrent({this:?})");
 
@@ -851,6 +837,7 @@ impl Display {
         Ok(current_displayable)
     }
 
+    #[method(public, static)]
     async fn get_display(jvm: &Jvm, _context: &mut WieJvmContext, midlet: ClassInstanceRef<MIDlet>) -> JvmResult<ClassInstanceRef<Self>> {
         tracing::debug!("javax.microedition.lcdui.Display::getDisplay({midlet:?})");
 
@@ -859,6 +846,7 @@ impl Display {
         Ok(display)
     }
 
+    #[method(public)]
     async fn vibrate(_jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, duration: i32) -> JvmResult<bool> {
         tracing::debug!("javax.microedition.lcdui.Display::vibrate({this:?}, {duration})");
 
@@ -867,9 +855,79 @@ impl Display {
         Ok(true)
     }
 
+    #[method(public)]
+    async fn is_color(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<bool> {
+        tracing::debug!("javax.microedition.lcdui.Display::isColor({this:?})");
+
+        Ok(true)
+    }
+
+    #[method(public)]
+    async fn flash_backlight(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, duration: i32) -> JvmResult<bool> {
+        tracing::warn!("stub javax.microedition.lcdui.Display::flashBacklight({this:?}, {duration})");
+
+        if duration < 0 {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "duration is negative").await);
+        }
+
+        Ok(false)
+    }
+
+    #[method(public)]
+    async fn num_alpha_levels(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::warn!("stub javax.microedition.lcdui.Display::numAlphaLevels({this:?})");
+
+        Ok(256)
+    }
+
+    #[method(public)]
+    async fn num_colors(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.lcdui.Display::numColors({this:?})");
+
+        // 16-bit colour, the depth of the handsets these titles shipped on
+        Ok(65536)
+    }
+
+    #[method(public)]
+    async fn get_color(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, color_specifier: i32) -> JvmResult<i32> {
+        tracing::warn!("stub javax.microedition.lcdui.Display::getColor({this:?}, {color_specifier})");
+
+        // COLOR_BACKGROUND and COLOR_HIGHLIGHTED_FOREGROUND are light, the rest are dark.
+        Ok(if matches!(color_specifier, 0 | 3) { WHITE } else { 0 })
+    }
+
+    #[method(public)]
+    async fn get_border_style(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, highlighted: bool) -> JvmResult<i32> {
+        tracing::warn!("stub javax.microedition.lcdui.Display::getBorderStyle({this:?}, {highlighted})");
+
+        Ok(0) // Graphics.SOLID
+    }
+
+    #[method(public)]
+    async fn get_best_image_width(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, image_type: i32) -> JvmResult<i32> {
+        tracing::warn!("stub javax.microedition.lcdui.Display::getBestImageWidth({this:?}, {image_type})");
+
+        Ok(16)
+    }
+
+    #[method(public)]
+    async fn get_best_image_height(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, image_type: i32) -> JvmResult<i32> {
+        tracing::warn!("stub javax.microedition.lcdui.Display::getBestImageHeight({this:?}, {image_type})");
+
+        Ok(16)
+    }
+
+    #[method(public)]
+    async fn set_current_item(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, item: ClassInstanceRef<Item>) -> JvmResult<()> {
+        tracing::warn!("stub javax.microedition.lcdui.Display::setCurrentItem({this:?}, {item:?})");
+
+        Ok(())
+    }
+
+    #[method]
     async fn repaint(
         jvm: &Jvm,
-        _context: &mut WieJvmContext,
+        context: &mut WieJvmContext,
         mut this: ClassInstanceRef<Self>,
         x: i32,
         y: i32,
@@ -878,44 +936,61 @@ impl Display {
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::repaint({this:?}, {x}, {y}, {width}, {height})");
 
+        let displayable: ClassInstanceRef<Displayable> = jvm
+            .get_field(
+                &this,
+                "javax/microedition/lcdui/Display",
+                "currentDisplayable",
+                "Ljavax/microedition/lcdui/Displayable;",
+            )
+            .await?;
+        let screen_width: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "width", "I").await?;
+        let screen_height: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "height", "I").await?;
+        let (viewport_width, viewport_height) = if displayable.is_null() {
+            (screen_width, screen_height)
+        } else {
+            let layout = Self::chrome_layout(jvm, context, &displayable, screen_width, screen_height).await?;
+            (layout.content_width, layout.content_height)
+        };
+        let (mut left, mut top, mut right, mut bottom) = if width == -1 && height == -1 {
+            (0, 0, screen_width, screen_height)
+        } else {
+            (
+                x.max(0),
+                y.max(0),
+                x.saturating_add(width).min(viewport_width),
+                y.saturating_add(height).min(viewport_height),
+            )
+        };
+        if right <= left || bottom <= top {
+            return Ok(());
+        }
         // The requests until the next paint add up to the rectangle around them, which that paint is
         // clipped to: titles tell their own partial repaints from the others by the clip they get.
-        // One without a size is for all of the display.
-        let mut area = (x, y, width, height);
         if jvm
             .get_field::<bool>(&this, "javax/microedition/lcdui/Display", "repaintPending", "Z")
             .await?
         {
-            let pending_x: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintX", "I").await?;
-            let pending_y: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintY", "I").await?;
-            let pending_width: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintWidth", "I").await?;
-            let pending_height: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintHeight", "I").await?;
-            let (left, top) = (x.min(pending_x), y.min(pending_y));
-            let right = x.saturating_add(width).max(pending_x.saturating_add(pending_width));
-            let bottom = y.saturating_add(height).max(pending_y.saturating_add(pending_height));
-            area = (left, top, right.saturating_sub(left), bottom.saturating_sub(top));
-            if pending_width < 0 || pending_height < 0 {
-                area = (0, 0, -1, -1);
-            }
+            left = left.min(jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintLeft", "I").await?);
+            top = top.min(jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintTop", "I").await?);
+            right = right.max(jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintRight", "I").await?);
+            bottom = bottom.max(jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintBottom", "I").await?);
         }
-        if width < 0 || height < 0 {
-            area = (0, 0, -1, -1);
+        for (field, value) in [
+            ("repaintLeft", left),
+            ("repaintTop", top),
+            ("repaintRight", right),
+            ("repaintBottom", bottom),
+        ] {
+            jvm.put_field(&mut this, "javax/microedition/lcdui/Display", field, "I", value).await?;
         }
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "repaintX", "I", area.0)
-            .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "repaintY", "I", area.1)
-            .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "repaintWidth", "I", area.2)
-            .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "repaintHeight", "I", area.3)
-            .await?;
-
         // The event thread paints it, unless serviceRepaints comes first. It is not a host redraw:
         // that would arrive later and paint again, and titles advance their state in `paint`.
         jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "repaintPending", "Z", true)
             .await
     }
 
+    #[method]
     async fn handle_key_event(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, event_type: i32, code: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::handleKeyEvent({this:?}, {event_type:?}, {code})");
 
@@ -947,6 +1022,7 @@ impl Display {
         Ok(())
     }
 
+    #[method]
     async fn handle_alert_timeout(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, generation: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::handleAlertTimeout({this:?}, {generation})");
 
@@ -988,13 +1064,14 @@ impl Display {
         Ok(())
     }
 
+    #[method]
     async fn service_repaints(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::serviceRepaints({this:?})");
 
-        if jvm
-            .get_field::<bool>(&this, "javax/microedition/lcdui/Display", "repaintPending", "Z")
-            .await?
-        {
+        let pending: bool = jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintPending", "Z").await?;
+        // Called from a paint callback, this would paint again inside the paint; that request waits for the next cycle.
+        let painting: bool = jvm.get_field(&this, "javax/microedition/lcdui/Display", "painting", "Z").await?;
+        if pending && !painting {
             let _: () = jvm
                 .invoke_virtual(&this, "javax/microedition/lcdui/Display", "handlePaintEvent", "()V", ())
                 .await?;
@@ -1002,22 +1079,32 @@ impl Display {
         Ok(())
     }
 
+    #[method]
     async fn handle_paint_event(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::handlePaintEvent({this:?})");
 
-        // A paint nothing asked for, such as one for the host, is of all of the display.
-        let mut area = (0, 0, -1, -1);
-        if jvm
+        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "painting", "Z", true)
+            .await?;
+        let result = Self::paint_current(jvm, context, this.clone()).await;
+        jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "painting", "Z", false)
+            .await?;
+
+        result
+    }
+
+    async fn paint_current(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        let dirty_bounds = if jvm
             .get_field::<bool>(&this, "javax/microedition/lcdui/Display", "repaintPending", "Z")
             .await?
         {
-            area = (
-                jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintX", "I").await?,
-                jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintY", "I").await?,
-                jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintWidth", "I").await?,
-                jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintHeight", "I").await?,
-            );
-        }
+            let left: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintLeft", "I").await?;
+            let top: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintTop", "I").await?;
+            let right: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintRight", "I").await?;
+            let bottom: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintBottom", "I").await?;
+            Some((left, top, right - left, bottom - top))
+        } else {
+            None
+        };
         // Repaints requested during painting belong to the next cycle.
         jvm.put_field(&mut this, "javax/microedition/lcdui/Display", "repaintPending", "Z", false)
             .await?;
@@ -1030,8 +1117,7 @@ impl Display {
             )
             .await?;
         let screen_graphics: ClassInstanceRef<Graphics> = jvm
-            .get_field(
-                &this,
+            .get_static_field(
                 "javax/microedition/lcdui/Display",
                 "screenGraphics",
                 "Ljavax/microedition/lcdui/Graphics;",
@@ -1097,9 +1183,8 @@ impl Display {
                     (0, 0, layout.content_width, layout.content_height),
                 )
                 .await?;
-            if area.2 >= 0 && area.3 >= 0 {
-                let _: () = jvm
-                    .invoke_virtual(&screen_graphics, "javax/microedition/lcdui/Graphics", "clipRect", "(IIII)V", area)
+            if let Some(bounds) = dirty_bounds {
+                jvm.invoke_virtual::<_, ()>(&screen_graphics, "javax/microedition/lcdui/Graphics", "clipRect", "(IIII)V", bounds)
                     .await?;
             }
 
@@ -1133,12 +1218,7 @@ impl Display {
         let disable_paint: bool = jvm.get_field(&this, "javax/microedition/lcdui/Display", "paintDisabled", "Z").await?;
         if !disable_paint {
             let screen_image: ClassInstanceRef<Image> = jvm
-                .get_field(
-                    &this,
-                    "javax/microedition/lcdui/Display",
-                    "screenImage",
-                    "Ljavax/microedition/lcdui/Image;",
-                )
+                .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
                 .await?;
             let image = Image::image(jvm, &screen_image).await?;
 
@@ -1238,6 +1318,7 @@ impl Display {
         Ok(())
     }
 
+    #[method]
     async fn handle_notify_event(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -1279,11 +1360,12 @@ impl Display {
         Ok(())
     }
 
-    async fn screen_graphics(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Graphics>> {
-        tracing::debug!("javax.microedition.lcdui.Display::getScreenGraphics({this:?})");
+    // wie private
+    #[method(name = "getScreenGraphics", static)]
+    async fn screen_graphics(jvm: &Jvm, _context: &mut WieJvmContext) -> JvmResult<ClassInstanceRef<Graphics>> {
+        tracing::debug!("javax.microedition.lcdui.Display::getScreenGraphics()");
 
-        jvm.get_field(
-            &this,
+        jvm.get_static_field(
             "javax/microedition/lcdui/Display",
             "screenGraphics",
             "Ljavax/microedition/lcdui/Graphics;",
@@ -1307,7 +1389,7 @@ impl Display {
             .invoke_virtual(&x, "java/lang/Throwable", "printStackTrace", "(Ljava/io/PrintWriter;)V", (print_writer,))
             .await?;
 
-        let trace = jvm
+        let trace: ClassInstanceRef<JavaString> = jvm
             .invoke_virtual(&string_writer, "java/io/StringWriter", "toString", "()Ljava/lang/String;", [])
             .await?;
         let trace = JavaLangString::to_rust_string(jvm, &trace).await?;
@@ -1317,6 +1399,7 @@ impl Display {
         Ok(())
     }
 
+    #[method]
     async fn set_fullscreen(jvm: &Jvm, context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, fullscreen: bool) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::setFullscreen({this:?}, {fullscreen})");
 
@@ -1345,6 +1428,7 @@ impl Display {
         Ok(())
     }
 
+    #[method]
     async fn disable_paint(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::disablePaint({this:?})");
 
@@ -1357,69 +1441,83 @@ impl Display {
 
 #[cfg(test)]
 mod test {
-    use alloc::{boxed::Box, vec};
+    use alloc::boxed::Box;
 
     use jvm::{ClassInstanceRef, JavaValue, Jvm, Result as JvmResult, runtime::JavaLangString};
-    use jvm_class_proto::{JavaClassProto, JavaFieldProto, JavaMethodProto};
-    use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+    use jvm_class_proto::{java_class, java_methods};
+    use rustjava_runtime::classes::java::lang::String;
+    use test_utils::{TestPlatform, run_jvm_test, run_jvm_test_with_system};
 
-    use test_utils::run_jvm_test;
     use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
     use wie_util::Result;
 
     use crate::{
         classes::{
             javax::microedition::lcdui::{Command, CommandListener, Display, Displayable, Graphics, Image},
-            net::wie::{KeyboardEventType, MIDPKeyCode},
+            net::wie::{EventQueue, KeyboardEventType, MIDPKeyCode},
         },
         get_protos,
     };
 
-    struct ViewportScreen;
-    struct RecordingCommandListener;
+    #[java_class(name = "javax/microedition/lcdui/TestViewportScreen", extends = "javax/microedition/lcdui/Screen", public)]
+    struct ViewportScreen {
+        #[field(public)]
+        callbackCount: i32,
+        #[field(public)]
+        callbackDepth: i32,
+        #[field(public)]
+        maximumCallbackDepth: i32,
+        #[field(public)]
+        lastWidth: i32,
+        #[field(public)]
+        lastHeight: i32,
+        #[field(public)]
+        mutateOnFirstCallback: bool,
+        #[field(public)]
+        translateX: i32,
+        #[field(public)]
+        translateY: i32,
+        #[field(public)]
+        clipX: i32,
+        #[field(public)]
+        clipY: i32,
+        #[field(public)]
+        clipWidth: i32,
+        #[field(public)]
+        clipHeight: i32,
+        #[field(public)]
+        keyCount: i32,
+        #[field(public)]
+        lastKeyType: i32,
+        #[field(public)]
+        lastKeyCode: i32,
+    }
+    #[java_class(
+        name = "javax/microedition/lcdui/TestRecordingCommandListener",
+        implements("javax/microedition/lcdui/CommandListener"),
+        public
+    )]
+    struct RecordingCommandListener {
+        #[field(public)]
+        text: ClassInstanceRef<String>,
+        #[field(public)]
+        selectedIndex: i32,
+        #[field(public)]
+        count: i32,
+        #[field(public)]
+        lastCommand: ClassInstanceRef<Command>,
+        #[field(public)]
+        lastDisplayable: ClassInstanceRef<Displayable>,
+    }
 
+    #[java_methods]
     impl ViewportScreen {
-        fn as_proto() -> WieJavaClassProto {
-            JavaClassProto {
-                name: "javax/microedition/lcdui/TestViewportScreen",
-                parent_class: Some("javax/microedition/lcdui/Screen"),
-                interfaces: vec![],
-                methods: vec![
-                    JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PUBLIC),
-                    JavaMethodProto::new("sizeChanged", "(II)V", Self::size_changed, MethodAccessFlags::PROTECTED),
-                    JavaMethodProto::new(
-                        "handlePaintEvent",
-                        "(Ljavax/microedition/lcdui/Graphics;)V",
-                        Self::handle_paint_event,
-                        MethodAccessFlags::empty(),
-                    ),
-                    JavaMethodProto::new("handleKeyEvent", "(II)V", Self::handle_key_event, MethodAccessFlags::empty()),
-                ],
-                fields: vec![
-                    JavaFieldProto::new("callbackCount", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("callbackDepth", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("maximumCallbackDepth", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("lastWidth", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("lastHeight", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("mutateOnFirstCallback", "Z", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("translateX", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("translateY", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("clipX", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("clipY", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("clipWidth", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("clipHeight", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("keyCount", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("lastKeyType", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("lastKeyCode", "I", FieldAccessFlags::PUBLIC),
-                ],
-                access_flags: ClassAccessFlags::PUBLIC,
-            }
-        }
-
+        #[method(constructor, public)]
         async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
             jvm.invoke_special(&this, "javax/microedition/lcdui/Screen", "<init>", "()V", ()).await
         }
 
+        #[method(protected)]
         async fn size_changed(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, width: i32, height: i32) -> JvmResult<()> {
             let callback_count: i32 = jvm
                 .get_field(&this, "javax/microedition/lcdui/TestViewportScreen", "callbackCount", "I")
@@ -1507,6 +1605,7 @@ mod test {
             Ok(())
         }
 
+        #[method]
         async fn handle_paint_event(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
@@ -1567,6 +1666,7 @@ mod test {
             Ok(())
         }
 
+        #[method]
         async fn handle_key_event(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
@@ -1586,34 +1686,14 @@ mod test {
         }
     }
 
+    #[java_methods]
     impl RecordingCommandListener {
-        fn as_proto() -> WieJavaClassProto {
-            JavaClassProto {
-                name: "javax/microedition/lcdui/TestRecordingCommandListener",
-                parent_class: Some("java/lang/Object"),
-                interfaces: vec!["javax/microedition/lcdui/CommandListener"],
-                methods: vec![
-                    JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PUBLIC),
-                    JavaMethodProto::new(
-                        "commandAction",
-                        "(Ljavax/microedition/lcdui/Command;Ljavax/microedition/lcdui/Displayable;)V",
-                        Self::command_action,
-                        MethodAccessFlags::PUBLIC,
-                    ),
-                ],
-                fields: vec![
-                    JavaFieldProto::new("count", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("lastCommand", "Ljavax/microedition/lcdui/Command;", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("lastDisplayable", "Ljavax/microedition/lcdui/Displayable;", FieldAccessFlags::PUBLIC),
-                ],
-                access_flags: ClassAccessFlags::PUBLIC,
-            }
-        }
-
+        #[method(constructor, public)]
         async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
             jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await
         }
 
+        #[method(public)]
         async fn command_action(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
@@ -1621,6 +1701,32 @@ mod test {
             command: ClassInstanceRef<Command>,
             displayable: ClassInstanceRef<Displayable>,
         ) -> JvmResult<()> {
+            if jvm.is_instance(&**displayable, "javax/microedition/lcdui/List") {
+                let selected: i32 = jvm
+                    .invoke_virtual(&displayable, "javax/microedition/lcdui/List", "getSelectedIndex", "()I", ())
+                    .await?;
+                jvm.put_field(
+                    &mut this,
+                    "javax/microedition/lcdui/TestRecordingCommandListener",
+                    "selectedIndex",
+                    "I",
+                    selected,
+                )
+                .await?;
+            }
+            if jvm.is_instance(&**displayable, "javax/microedition/lcdui/TextBox") {
+                let text: ClassInstanceRef<String> = jvm
+                    .invoke_virtual(&displayable, "javax/microedition/lcdui/TextBox", "getString", "()Ljava/lang/String;", ())
+                    .await?;
+                jvm.put_field(
+                    &mut this,
+                    "javax/microedition/lcdui/TestRecordingCommandListener",
+                    "text",
+                    "Ljava/lang/String;",
+                    text,
+                )
+                .await?;
+            }
             let count: i32 = jvm
                 .get_field(&this, "javax/microedition/lcdui/TestRecordingCommandListener", "count", "I")
                 .await?;
@@ -1699,7 +1805,7 @@ mod test {
                 (event_type as i32, key as i32),
             )
             .await?;
-        let queue = jvm
+        let queue: ClassInstanceRef<EventQueue> = jvm
             .invoke_static("net/wie/EventQueue", "getEventQueue", "()Lnet/wie/EventQueue;", ())
             .await?;
         let _: () = jvm.invoke_virtual(&queue, "net/wie/EventQueue", "dispatchCallbacks", "()V", ()).await?;
@@ -1943,8 +2049,7 @@ mod test {
 
             let display: ClassInstanceRef<Display> = jvm.new_class("javax/microedition/lcdui/Display", "()V", ()).await?.into();
             let mut graphics: ClassInstanceRef<Graphics> = jvm
-                .invoke_virtual(
-                    &display,
+                .invoke_static(
                     "javax/microedition/lcdui/Display",
                     "getScreenGraphics",
                     "()Ljavax/microedition/lcdui/Graphics;",
@@ -2053,6 +2158,112 @@ mod test {
                 .count();
             assert!(bright_title_pixels > 20, "wrapped title rows must contain visible glyph pixels");
 
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn implicit_list_scrolls_and_dispatches_the_focused_choice() -> Result<()> {
+        run_jvm_test(test_protos(), |jvm| async move {
+            const LIST: &str = "javax/microedition/lcdui/List";
+            const DISPLAY: &str = "javax/microedition/lcdui/Display";
+            const LISTENER: &str = "javax/microedition/lcdui/TestRecordingCommandListener";
+            let title = JavaLangString::from_rust_string(&jvm, "Menu").await?;
+            let list = jvm.new_class(LIST, "(Ljava/lang/String;I)V", (title, 3)).await?;
+            let listener = jvm.new_class(LISTENER, "()V", ()).await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &list,
+                    LIST,
+                    "setCommandListener",
+                    "(Ljavax/microedition/lcdui/CommandListener;)V",
+                    (listener.clone(),),
+                )
+                .await?;
+            let display: ClassInstanceRef<Display> = jvm.new_class(DISPLAY, "()V", ()).await?.into();
+            let _: () = jvm
+                .invoke_virtual(
+                    &display,
+                    DISPLAY,
+                    "setCurrent",
+                    "(Ljavax/microedition/lcdui/Displayable;)V",
+                    (list.clone(),),
+                )
+                .await?;
+
+            // Only the last entry has text, so its glyphs prove that scrolling exposed that row.
+            let viewport_height: i32 = jvm.invoke_virtual(&list, LIST, "getHeight", "()I", ()).await?;
+            let tall_image: ClassInstanceRef<Image> = jvm
+                .invoke_static(
+                    "javax/microedition/lcdui/Image",
+                    "createImage",
+                    "(II)Ljavax/microedition/lcdui/Image;",
+                    (1, viewport_height + 1),
+                )
+                .await?;
+            for index in 0..20 {
+                let text = JavaLangString::from_rust_string(&jvm, if index == 19 { "Last entry" } else { "" }).await?;
+                let image = if index == 18 { tall_image.clone() } else { None.into() };
+                let _: i32 = jvm
+                    .invoke_virtual(
+                        &list,
+                        LIST,
+                        "append",
+                        "(Ljava/lang/String;Ljavax/microedition/lcdui/Image;)I",
+                        (text, image),
+                    )
+                    .await?;
+            }
+            let _: () = jvm.invoke_virtual(&list, LIST, "setSelectedIndex", "(IZ)V", (18, true)).await?;
+            send_key(&jvm, &display, KeyboardEventType::KeyPressed, MIDPKeyCode::DOWN).await?;
+            assert_eq!(
+                jvm.invoke_virtual::<_, i32>(&list, LIST, "getSelectedIndex", "()I", ()).await?,
+                18,
+                "page through the tall row first"
+            );
+            send_key(&jvm, &display, KeyboardEventType::KeyRepeated, MIDPKeyCode::DOWN).await?;
+            let _: () = jvm.invoke_virtual(&display, DISPLAY, "handlePaintEvent", "()V", ()).await?;
+            let mut graphics: ClassInstanceRef<Graphics> = jvm
+                .invoke_static(DISPLAY, "getScreenGraphics", "()Ljavax/microedition/lcdui/Graphics;", ())
+                .await?;
+            let image = Graphics::image(&jvm, &mut graphics).await?;
+            let pixels = Image::image(&jvm, &image).await?;
+            assert!(
+                (150..240).any(|y| (16..120).any(|x| {
+                    let pixel = pixels.get_pixel(x, y);
+                    (pixel.r, pixel.g, pixel.b) == (0x17, 0x21, 0x2b)
+                })),
+                "last entry text should be visible"
+            );
+            assert_eq!(jvm.get_field::<i32>(&listener, LISTENER, "count", "I").await?, 0);
+            let default: ClassInstanceRef<Command> = jvm.get_static_field(LIST, "SELECT_COMMAND", "Ljavax/microedition/lcdui/Command;").await?;
+            let custom = make_command(&jvm, "Open", 8, 1).await?;
+            for expected in [&default, &custom] {
+                if expected.identity() == custom.identity() {
+                    let _: () = jvm
+                        .invoke_virtual(
+                            &list,
+                            LIST,
+                            "setSelectCommand",
+                            "(Ljavax/microedition/lcdui/Command;)V",
+                            (custom.clone(),),
+                        )
+                        .await?;
+                }
+                send_key(&jvm, &display, KeyboardEventType::KeyPressed, MIDPKeyCode::FIRE).await?;
+                let received: ClassInstanceRef<Command> = jvm
+                    .get_field(&listener, LISTENER, "lastCommand", "Ljavax/microedition/lcdui/Command;")
+                    .await?;
+                let target: ClassInstanceRef<Displayable> = jvm
+                    .get_field(&listener, LISTENER, "lastDisplayable", "Ljavax/microedition/lcdui/Displayable;")
+                    .await?;
+                assert_eq!(received.identity(), expected.identity());
+                assert_eq!(target.identity(), list.identity());
+                assert_eq!(jvm.get_field::<i32>(&listener, LISTENER, "selectedIndex", "I").await?, 19);
+            }
+            let _: () = jvm.invoke_virtual(&list, LIST, "deleteAll", "()V", ()).await?;
+            send_key(&jvm, &display, KeyboardEventType::KeyPressed, MIDPKeyCode::LEFT_SOFT_KEY).await?;
+            assert_eq!(jvm.get_field::<i32>(&listener, LISTENER, "count", "I").await?, 2);
             Ok(())
         })
     }
@@ -2173,8 +2384,7 @@ mod test {
                 .invoke_virtual(&display, "javax/microedition/lcdui/Display", "handlePaintEvent", "()V", ())
                 .await?;
             let mut graphics: ClassInstanceRef<Graphics> = jvm
-                .invoke_virtual(
-                    &display,
+                .invoke_static(
                     "javax/microedition/lcdui/Display",
                     "getScreenGraphics",
                     "()Ljavax/microedition/lcdui/Graphics;",
@@ -2255,6 +2465,44 @@ mod test {
                 .await?;
             assert_eq!(dispatched.identity(), first_tied.identity());
 
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn text_box_command_reads_host_edit_on_current_screen() -> Result<()> {
+        run_jvm_test_with_system(test_protos(), Box::new(TestPlatform::new().with_text_input("가")), |jvm, _| async move {
+            const TEXT_BOX: &str = "javax/microedition/lcdui/TextBox";
+            const DISPLAY: &str = "javax/microedition/lcdui/Display";
+            const LISTENER: &str = "javax/microedition/lcdui/TestRecordingCommandListener";
+            let title = JavaLangString::from_rust_string(&jvm, "Name").await?;
+            let text = JavaLangString::from_rust_string(&jvm, "A").await?;
+            let screen = jvm
+                .new_class(TEXT_BOX, "(Ljava/lang/String;Ljava/lang/String;II)V", (title, text, 2, 0))
+                .await?;
+            let display: ClassInstanceRef<Display> = jvm.new_class(DISPLAY, "()V", ()).await?.into();
+            let listener = jvm.new_class(LISTENER, "()V", ()).await?;
+            let command = make_command(&jvm, "Apply", 1, 0).await?;
+            let _: () = jvm
+                .invoke_virtual(&screen, TEXT_BOX, "addCommand", "(Ljavax/microedition/lcdui/Command;)V", (command,))
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &screen,
+                    TEXT_BOX,
+                    "setCommandListener",
+                    "(Ljavax/microedition/lcdui/CommandListener;)V",
+                    (listener.clone(),),
+                )
+                .await?;
+            let _: () = jvm
+                .invoke_virtual(&display, DISPLAY, "setCurrent", "(Ljavax/microedition/lcdui/Displayable;)V", (screen,))
+                .await?;
+            let _: () = jvm.invoke_virtual(&display, DISPLAY, "handlePaintEvent", "()V", ()).await?;
+            send_key(&jvm, &display, KeyboardEventType::KeyPressed, MIDPKeyCode::FIRE).await?;
+            send_key(&jvm, &display, KeyboardEventType::KeyPressed, MIDPKeyCode::LEFT_SOFT_KEY).await?;
+            let text: ClassInstanceRef<String> = jvm.get_field(&listener, LISTENER, "text", "Ljava/lang/String;").await?;
+            assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, "A가");
             Ok(())
         })
     }

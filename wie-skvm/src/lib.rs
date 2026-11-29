@@ -6,7 +6,7 @@ use wie_jvm_support::WieJavaClassProto;
 pub mod classes;
 pub mod ime;
 
-pub fn get_protos() -> [WieJavaClassProto; 37] {
+pub fn get_protos() -> [WieJavaClassProto; 38] {
     [
         classes::com::skt::m::AudioClip::as_proto(),
         classes::com::skt::m::AudioSystem::as_proto(),
@@ -23,17 +23,18 @@ pub fn get_protos() -> [WieJavaClassProto; 37] {
         classes::com::skt::m::SMSListener::as_proto(),
         classes::com::skt::m::SMSMessage::as_proto(),
         classes::com::skt::m::UnsupportedFormatException::as_proto(),
-        classes::com::sun::midp::lcdui::InputMethodHandler::as_proto(),
-        classes::com::xce::io::ByteToCharConverter::as_proto(),
-        classes::com::xce::io::ByteToCharEUC_KR::as_proto(),
         classes::com::skt::m::UserStopException::as_proto(),
         classes::com::skt::m::Vibration::as_proto(),
         classes::com::skt::m3d::Graphics3D::as_proto(),
         classes::com::skt::m3d::Object3D::as_proto(),
+        classes::com::sun::midp::lcdui::InputMethodHandler::as_proto(),
+        classes::com::xce::io::ByteToCharConverter::as_proto(),
+        classes::com::xce::io::ByteToCharEucKr::as_proto(),
         classes::com::xce::io::FileInputStream::as_proto(),
         classes::com::xce::io::FileOutputStream::as_proto(),
         classes::com::xce::io::XFile::as_proto(),
         classes::com::xce::jam::XBrowser::as_proto(),
+        classes::com::xce::lcdui::MIDPRes::as_proto(),
         classes::com::xce::lcdui::TextComponent::as_proto(),
         classes::com::xce::lcdui::TextComponentHandler::as_proto(),
         classes::com::xce::lcdui::Toolkit::as_proto(),

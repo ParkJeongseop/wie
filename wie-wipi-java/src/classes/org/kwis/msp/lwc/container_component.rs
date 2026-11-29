@@ -1,62 +1,26 @@
-use alloc::vec;
-
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::{
     lang::Object,
     util::{Hashtable, Vector},
 };
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 use crate::classes::org::kwis::msp::lwc::Component;
 
 // class org.kwis.msp.lwc.ContainerComponent
-pub struct ContainerComponent;
+#[java_class(name = "org/kwis/msp/lwc/ContainerComponent", extends = "org/kwis/msp/lwc/Component", public, abstract)]
+pub struct ContainerComponent {
+    // Children per container, keyed by the container: a static table rather than an instance
+    // field, because titles subclass containers and lay their own fields out after the SDK's.
+    #[field(private, static)]
+    children: ClassInstanceRef<Hashtable>,
+}
 
+#[java_methods]
 impl ContainerComponent {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "org/kwis/msp/lwc/ContainerComponent",
-            parent_class: Some("org/kwis/msp/lwc/Component"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PROTECTED),
-                JavaMethodProto::new(
-                    "addComponent",
-                    "(Lorg/kwis/msp/lwc/Component;)I",
-                    Self::add_component,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new("removeComponent", "(I)V", Self::remove_component_index, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "removeComponent",
-                    "(Lorg/kwis/msp/lwc/Component;)V",
-                    Self::remove_component,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new("removeAllComponents", "()V", Self::remove_all_components, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("validate", "()V", Self::validate, Default::default()),
-                JavaMethodProto::new(
-                    "getComponent",
-                    "(I)Lorg/kwis/msp/lwc/Component;",
-                    Self::get_component,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new("getComponentCount", "()I", Self::get_component_count, MethodAccessFlags::PUBLIC),
-            ],
-            // Children per container, keyed by the container: a static table rather than an instance
-            // field, because titles subclass containers and lay their own fields out after the SDK's.
-            fields: vec![JavaFieldProto::new(
-                "children",
-                "Ljava/util/Hashtable;",
-                FieldAccessFlags::PRIVATE | FieldAccessFlags::STATIC,
-            )],
-            access_flags: ClassAccessFlags::PUBLIC | ClassAccessFlags::ABSTRACT,
-        }
-    }
-
+    #[method(constructor, protected)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("stub org.kwis.msp.lwc.ContainerComponent::<init>({this:?})");
 
@@ -105,6 +69,7 @@ impl ContainerComponent {
 
     /// Adds a child and answers its index. Nothing lays children out or draws them yet; the list
     /// is kept so `getComponent` answers what was added (마스터오브소드2 reads its form back).
+    #[method(public)]
     async fn add_component(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, component: ClassInstanceRef<Component>) -> JvmResult<i32> {
         tracing::debug!("org.kwis.msp.lwc.ContainerComponent::addComponent({this:?}, {component:?})");
 
@@ -117,6 +82,7 @@ impl ContainerComponent {
         Ok(size - 1)
     }
 
+    #[method(name = "removeComponent", public)]
     async fn remove_component_index(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, index: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ContainerComponent::removeComponent({this:?}, {index})");
 
@@ -129,6 +95,7 @@ impl ContainerComponent {
             .await
     }
 
+    #[method(public)]
     async fn remove_component(
         jvm: &Jvm,
         _: &mut WieJvmContext,
@@ -145,6 +112,7 @@ impl ContainerComponent {
         Ok(())
     }
 
+    #[method(public)]
     async fn remove_all_components(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ContainerComponent::removeAllComponents({this:?})");
 
@@ -152,6 +120,16 @@ impl ContainerComponent {
         jvm.invoke_virtual(&children, "java/util/Vector", "removeAllElements", "()V", ()).await
     }
 
+    // Re-layout the container's children. LWC layout isn't wired to real
+    // geometry yet, so accept it as a no-op instead of aborting the app.
+    #[method()]
+    async fn validate(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        tracing::warn!("stub org.kwis.msp.lwc.ContainerComponent::validate({this:?})");
+
+        Ok(())
+    }
+
+    #[method(public)]
     async fn get_component(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, index: i32) -> JvmResult<ClassInstanceRef<Component>> {
         tracing::debug!("org.kwis.msp.lwc.ContainerComponent::getComponent({this:?}, {index})");
 
@@ -164,18 +142,11 @@ impl ContainerComponent {
             .await
     }
 
+    #[method(public)]
     async fn get_component_count(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("org.kwis.msp.lwc.ContainerComponent::getComponentCount({this:?})");
 
         let children = Self::children(jvm, &this).await?;
         jvm.invoke_virtual(&children, "java/util/Vector", "size", "()I", ()).await
-    }
-
-    // Re-layout the container's children. LWC layout isn't wired to real
-    // geometry yet, so accept it as a no-op instead of aborting the app.
-    async fn validate(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
-        tracing::warn!("stub org.kwis.msp.lwc.ContainerComponent::validate({this:?})");
-
-        Ok(())
     }
 }

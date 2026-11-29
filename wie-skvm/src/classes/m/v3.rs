@@ -1,41 +1,30 @@
-use alloc::vec;
-
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 // class m.V3
-pub struct V3;
+// Titles read and write the coordinates directly.
+#[java_class(name = "m/V3", public)]
+pub struct V3 {
+    #[field(public)]
+    x: i32,
+    #[field(public)]
+    y: i32,
+    #[field(public)]
+    z: i32,
+}
 
+#[java_methods]
 impl V3 {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "m/V3",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("<init>", "(III)V", Self::init_with_coordinates, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("set", "(III)V", Self::set, MethodAccessFlags::PUBLIC),
-            ],
-            // Titles read and write the coordinates directly.
-            fields: vec![
-                JavaFieldProto::new("x", "I", FieldAccessFlags::PUBLIC),
-                JavaFieldProto::new("y", "I", FieldAccessFlags::PUBLIC),
-                JavaFieldProto::new("z", "I", FieldAccessFlags::PUBLIC),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(constructor, public)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("m.V3::<init>({this:?})");
 
         jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await
     }
 
+    #[method(constructor, public)]
     async fn init_with_coordinates(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32, z: i32) -> JvmResult<()> {
         tracing::debug!("m.V3::<init>({this:?}, {x}, {y}, {z})");
 
@@ -43,6 +32,7 @@ impl V3 {
         Self::write(jvm, &this, [x, y, z]).await
     }
 
+    #[method(public)]
     async fn set(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32, z: i32) -> JvmResult<()> {
         tracing::debug!("m.V3::set({this:?}, {x}, {y}, {z})");
 

@@ -1,10 +1,7 @@
-use alloc::vec;
-
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::JavaMethodProto;
-use jvm_types::{ClassAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 use crate::classes::{
     net::wie::{ComponentState, ShellCard},
@@ -12,35 +9,12 @@ use crate::classes::{
 };
 
 // class org.kwis.msp.lwc.ShellComponent
+#[java_class(name = "org/kwis/msp/lwc/ShellComponent", extends = "org/kwis/msp/lwc/ContainerComponent", public)]
 pub struct ShellComponent;
 
+#[java_methods]
 impl ShellComponent {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "org/kwis/msp/lwc/ShellComponent",
-            parent_class: Some("org/kwis/msp/lwc/ContainerComponent"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("<init>", "(IIII)V", Self::init_with_size, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "setWorkComponent",
-                    "(Lorg/kwis/msp/lwc/Component;)V",
-                    Self::set_work_component,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new("show", "()V", Self::show, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("hide", "()V", Self::hide, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("serviceRepaints", "()V", Self::service_repaints, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("layout", "()V", Self::layout, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("isShown", "()Z", Self::is_shown, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("setTitle", "(Ljava/lang/String;)V", Self::set_title, MethodAccessFlags::PUBLIC),
-            ],
-            fields: vec![],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(constructor, public)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("stub org.kwis.msp.lwc.ShellComponent::<init>({this:?})");
 
@@ -49,6 +23,7 @@ impl ShellComponent {
         Ok(())
     }
 
+    #[method(constructor, public)]
     async fn init_with_size(
         jvm: &Jvm,
         _: &mut WieJvmContext,
@@ -67,6 +42,7 @@ impl ShellComponent {
         Ok(())
     }
 
+    #[method(public)]
     async fn set_work_component(
         _: &Jvm,
         _: &mut WieJvmContext,
@@ -80,40 +56,21 @@ impl ShellComponent {
 
     /// Puts the shell on screen on a card of its own (`net.wie.ShellCard`), which draws it through
     /// its own `paint` and hands it the keys. 학교가는길's whole game is a shell.
+    #[method(public)]
     async fn show(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ShellComponent::show({this:?})");
 
         ShellCard::show(jvm, &this).await
     }
 
+    #[method(public)]
     async fn hide(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ShellComponent::hide({this:?})");
 
         ShellCard::hide(jvm, &this).await
     }
 
-    /// Lays the children out again after they changed; nothing is laid out here (미니고치 calls it
-    /// on its form at start).
-    async fn layout(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
-        tracing::debug!("org.kwis.msp.lwc.ShellComponent::layout({this:?})");
-
-        Ok(())
-    }
-
-    /// Whether the shell is on screen (미니고치 asks before showing its form).
-    async fn is_shown(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<bool> {
-        tracing::debug!("org.kwis.msp.lwc.ShellComponent::isShown({this:?})");
-
-        Ok(!ShellCard::card_of(jvm, &this).await?.is_null())
-    }
-
-    /// The title string the shell shows above its components.
-    async fn set_title(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, title: ClassInstanceRef<String>) -> JvmResult<()> {
-        tracing::debug!("org.kwis.msp.lwc.ShellComponent::setTitle({this:?}, {title:?})");
-
-        ComponentState::set_text(jvm, &this, title).await
-    }
-
+    #[method(public)]
     async fn service_repaints(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ShellComponent::serviceRepaints({this:?})");
 
@@ -123,5 +80,30 @@ impl ShellComponent {
         }
 
         jvm.invoke_virtual(&card, "org/kwis/msp/lcdui/Card", "serviceRepaints", "()V", ()).await
+    }
+
+    /// Lays the children out again after they changed; nothing is laid out here (미니고치 calls it
+    /// on its form at start).
+    #[method(public)]
+    async fn layout(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ShellComponent::layout({this:?})");
+
+        Ok(())
+    }
+
+    /// Whether the shell is on screen (미니고치 asks before showing its form).
+    #[method(public)]
+    async fn is_shown(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<bool> {
+        tracing::debug!("org.kwis.msp.lwc.ShellComponent::isShown({this:?})");
+
+        Ok(!ShellCard::card_of(jvm, &this).await?.is_null())
+    }
+
+    /// The title string the shell shows above its components.
+    #[method(public)]
+    async fn set_title(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, title: ClassInstanceRef<String>) -> JvmResult<()> {
+        tracing::debug!("org.kwis.msp.lwc.ShellComponent::setTitle({this:?}, {title:?})");
+
+        ComponentState::set_text(jvm, &this, title).await
     }
 }

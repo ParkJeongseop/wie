@@ -5,16 +5,16 @@ use core::{
     iter,
     mem::size_of,
 };
-use jvm_types::FieldAccessFlags;
 
-use jvm::{ClassDefinition, ClassInstance, Field, JavaType, JavaValue, Result as JvmResult};
+use jvm::{ClassDefinition, ClassInstance, Field, JavaValue, Result as JvmResult};
+use jvm_types::{FieldAccessFlags, JavaType};
 use wipi_types::ktf::java::{JavaClassInstance as RawJavaClassInstance, JavaFieldDefinition as RawJavaField};
 
 use wie_core_arm::{Allocator, ArmCore};
 use wie_jvm_support::native::NativeJavaValueCodec;
 use wie_util::{ByteWrite, read_generic, write_generic};
 
-use crate::runtime::java::jvm_support::KtfJvmSupport;
+use crate::runtime::java::jvm_support::{KtfJvmSupportContext, SUPPORT_CONTEXT_BASE};
 
 use super::{KtfJvmWord, Result, class_definition::JavaClassDefinition, field::JavaField, value::JavaValueCodec};
 
@@ -90,7 +90,7 @@ impl JavaClassInstance {
         let zero = iter::repeat_n(0, (field_size + 4) as _).collect::<Vec<_>>();
         core.write_bytes(ptr_fields, &zero)?;
 
-        let vtable_index = KtfJvmSupport::get_vtable_index(core, class)?;
+        let support: KtfJvmSupportContext = read_generic(core, SUPPORT_CONTEXT_BASE)?;
 
         write_generic(
             core,
@@ -100,9 +100,10 @@ impl JavaClassInstance {
                 ptr_class: class.ptr_raw,
             },
         )?;
-        write_generic(core, ptr_fields, (vtable_index * 4) << 5)?;
+        // AOT code locates the class at the class base plus this header shifted right by 5.
+        write_generic(core, ptr_fields, class.ptr_raw.wrapping_sub(support.ptr_class_base) << 5)?;
 
-        tracing::trace!("Instantiate {}, vtable_index {vtable_index:#x} at {ptr_raw:#x}", class.name()?);
+        tracing::trace!("Instantiate {} at {ptr_raw:#x}", class.name()?);
 
         Ok(Self::from_raw(ptr_raw, core))
     }
@@ -154,28 +155,6 @@ impl ClassInstance for JavaClassInstance {
         Ok(self.read_field(address, descriptor).unwrap())
     }
 
-    fn get_fields(&self, class: &dyn ClassDefinition, names: &[(&str, &str)]) -> JvmResult<Vec<Option<JavaValue>>> {
-        let mut values: Vec<Option<JavaValue>> = names.iter().map(|_| None).collect();
-        let Some(class) = class.as_any().downcast_ref::<JavaClassDefinition>() else {
-            return Ok(values);
-        };
-        let ptr_fields = self.read_raw().unwrap().ptr_fields;
-        // One pass over the field table, and of a field found only its value is read: the descriptor
-        // it was asked for by is the one it has.
-        class
-            .visit_instance_fields(names, |index, field| {
-                let is_open = values[index].is_none();
-                if is_open {
-                    let descriptor = names[index].1.as_bytes()[0];
-                    values[index] = Some(self.read_field(ptr_fields + field.offset_or_value + 4, descriptor)?);
-                }
-                Ok(is_open)
-            })
-            .unwrap();
-
-        Ok(values)
-    }
-
     fn put_field(&mut self, field: &dyn Field, value: JavaValue) -> JvmResult<()> {
         let field = field.as_any().downcast_ref::<JavaField>().unwrap();
 
@@ -219,11 +198,7 @@ mod tests {
 
     #[test]
     fn field_reads_observe_guest_types_offsets_and_values() -> Result<()> {
-        let mut core = ArmCore::new(wie_backend::Options {
-            enable_gdbserver: false,
-            aot: None,
-            profile: None,
-        })?;
+        let mut core = ArmCore::new(wie_backend::Options::default())?;
         core.map(0x1000, 0x1000)?;
         write_generic(
             &mut core,

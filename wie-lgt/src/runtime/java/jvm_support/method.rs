@@ -1,9 +1,9 @@
 use alloc::{borrow::Cow, boxed::Box, format, string::String, sync::Arc, vec, vec::Vec};
 use core::{fmt, fmt::Debug, fmt::Formatter, ops::Deref, ops::DerefMut};
 
-use jvm::{JavaError, JavaType, JavaValue, Jvm, Method, Result as JvmResult};
+use jvm::{JavaError, JavaValue, Jvm, Method, Result as JvmResult};
 use jvm_class_proto::JavaMethodProto;
-use jvm_types::MethodAccessFlags;
+use jvm_types::{JavaType, MethodAccessFlags};
 use wipi_types::lgt::java::LgtJavaClassMethod as RawJavaMethod;
 
 use wie_core_arm::{
@@ -314,17 +314,13 @@ mod tests {
 
     #[test]
     fn aot_method_bridge_preserves_reference_and_wide_values_in_both_directions() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
         let system_clone = system.clone();
 
         system.spawn(async move || {
-            let mut core = ArmCore::new(wie_backend::Options {
-                enable_gdbserver: false,
-                aot: None,
-                profile: None,
-            })?;
+            let mut core = ArmCore::new(wie_backend::Options::default())?;
             Allocator::init(&mut core)?;
 
             let mut context = core.save_context();
@@ -444,17 +440,13 @@ mod tests {
 
     #[test]
     fn missing_database_record_is_translated_before_guest_unwind() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
         let system_clone = system.clone();
 
         system.spawn(async move || {
-            let mut core = ArmCore::new(wie_backend::Options {
-                enable_gdbserver: false,
-                aot: None,
-                profile: None,
-            })?;
+            let mut core = ArmCore::new(wie_backend::Options::default())?;
             Allocator::init(&mut core)?;
             let stack = Allocator::alloc(&mut core, 0x1000)?;
             let mut context = core.save_context();
@@ -566,17 +558,13 @@ mod tests {
 
     #[test]
     fn abstract_method_target_runs_the_receiver_method_or_throws() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
         let system_clone = system.clone();
 
         system.spawn(async move || {
-            let mut core = ArmCore::new(wie_backend::Options {
-                enable_gdbserver: false,
-                aot: None,
-                profile: None,
-            })?;
+            let mut core = ArmCore::new(wie_backend::Options::default())?;
             Allocator::init(&mut core)?;
 
             let mut context = core.save_context();

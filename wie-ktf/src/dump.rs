@@ -39,11 +39,7 @@ pub async fn dump_image(zip: &[u8]) -> Result<Vec<u8>> {
         return Ok(image);
     }
 
-    let mut core = ArmCore::new(wie_backend::Options {
-        enable_gdbserver: false,
-        aot: None,
-        profile: None,
-    })?;
+    let mut core = ArmCore::new(wie_backend::Options::default())?;
     Allocator::init(&mut core)?;
 
     let buf_slot: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));

@@ -5,13 +5,13 @@ use wie_core_arm::SvcId;
 pub enum InitSvcId {
     GetInterface = 0,
     JavaThrow = 1,
-    JavaCheckType = 2,
+    JavaIsInstance = 2,
     JavaNew = 3,
     JavaArrayNew = 4,
     JavaClassLoad = 5,
     Alloc = 6,
     VisitGcRoot = 7,
-    JavaThrowObject = 8,
+    JavaThrowInstance = 8,
 }
 
 impl TryFrom<SvcId> for InitSvcId {
@@ -21,13 +21,13 @@ impl TryFrom<SvcId> for InitSvcId {
         Ok(match value.0 {
             0 => Self::GetInterface,
             1 => Self::JavaThrow,
-            2 => Self::JavaCheckType,
+            2 => Self::JavaIsInstance,
             3 => Self::JavaNew,
             4 => Self::JavaArrayNew,
             5 => Self::JavaClassLoad,
             6 => Self::Alloc,
             7 => Self::VisitGcRoot,
-            8 => Self::JavaThrowObject,
+            8 => Self::JavaThrowInstance,
             _ => return Err(wie_util::WieError::FatalError(alloc::format!("Unknown KTF init SVC id {}", value.0))),
         })
     }
@@ -47,10 +47,10 @@ pub enum JavaSvcId {
     JavaJump3 = 9,
     GetJavaMethod = 10,
     GetField = 11,
-    JbUnk4 = 12,
-    JbUnk5 = 13,
+    Safepoint = 12,
+    StackOverflow = 13,
     MonitorEnter = 14,
-    JbUnk8 = 15,
+    MonitorExit = 15,
     RegisterClass = 16,
     RegisterJavaString = 17,
     CallNative = 18,
@@ -66,10 +66,10 @@ impl TryFrom<SvcId> for JavaSvcId {
             9 => Self::JavaJump3,
             10 => Self::GetJavaMethod,
             11 => Self::GetField,
-            12 => Self::JbUnk4,
-            13 => Self::JbUnk5,
+            12 => Self::Safepoint,
+            13 => Self::StackOverflow,
             14 => Self::MonitorEnter,
-            15 => Self::JbUnk8,
+            15 => Self::MonitorExit,
             16 => Self::RegisterClass,
             17 => Self::RegisterJavaString,
             18 => Self::CallNative,
@@ -506,7 +506,7 @@ pub enum WIPICTableId {
     Misc = 2,
     Graphics = 3,
     Interface3 = 4,
-    Interface4 = 5,
+    Database = 5,
     Interface5 = 6,
     Fs = 7,
     Interface7 = 8,
@@ -519,7 +519,6 @@ pub enum WIPICTableId {
     Interface14 = 15,
     Interface15 = 16,
     Interface16 = 17,
-    /// The user-memory library `MC_knlGetDLLInterface` hands out; not one of the WIPI C tables.
     UserMemory = 18,
 }
 
@@ -539,7 +538,7 @@ impl TryFrom<u32> for WIPICTableId {
             2 => Self::Misc,
             3 => Self::Graphics,
             4 => Self::Interface3,
-            5 => Self::Interface4,
+            5 => Self::Database,
             6 => Self::Interface5,
             7 => Self::Fs,
             8 => Self::Interface7,

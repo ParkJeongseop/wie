@@ -2,6 +2,10 @@
 
 [Homepage](https://wie-site.dlunch.net) | [Try in browser](https://wie.dlunch.net)
 
+<a href="https://play.google.com/store/apps/details?id=net.dlunch.wie">
+  <img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" height="48" alt="Get WIE on Google Play">
+</a>
+
 A standalone emulator for old mobile apps based on WIPI, SKVM or J2ME.
 
 This project is dedicated to digital preservation and educational research. Our goal is to revive the legacy of classic mobile apps and allow them to be experienced in modern environments.
@@ -20,13 +24,6 @@ npm run build:dev   # development web build
 npm run build:prod  # production web build
 npm start           # web development server
 ```
-
-Web CI deploys pull requests from this repository to the `wie-dev` Cloudflare Pages project,
-using a stable `pr-<number>` branch alias. The deployment job summary and a bot comment link
-to the preview; subsequent deployments update the content at the same URL when the PR changes
-or reopens. Previews and their comment links remain available after the PR closes or merges.
-Fork and Dependabot-triggered runs build without deploying. Preview deployments
-reuse the release workflow's `CLOUDFLARE_API_TOKEN` secret and `CLOUDFLARE_ACCOUNT_ID` variable.
 
 ## Related projects
 

@@ -25,4 +25,3 @@ wie-core-arm-native = { workspace = true }
 wie-core-arm-portable = { workspace = true }
 wie-jvm-support = { workspace = true }
 wie-util = { workspace = true }
-wie-wipi-c = { workspace = true }

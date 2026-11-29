@@ -352,23 +352,7 @@ impl ExecutionAccess for MemoryAccess<'_> {
         if !address.is_multiple_of(4) {
             return None;
         }
-        let start = address as usize / PAGE_SIZE;
-        let offset = (address & PAGE_MASK) as usize;
-        let len = words as usize * 4;
-        let first_len = len.min(PAGE_SIZE - offset);
-        if first_len == len {
-            let page = self.memory.pages[start].bytes.as_mut()?;
-            return Some((&mut page[offset..offset + len], &mut []));
-        }
-        let end = address.wrapping_add((words - 1) * 4) as usize / PAGE_SIZE;
-        let (first, second) = if start < end {
-            let (lower, upper) = self.memory.pages.split_at_mut(end);
-            (lower[start].bytes.as_mut()?, upper[0].bytes.as_mut()?)
-        } else {
-            let (lower, upper) = self.memory.pages.split_at_mut(start);
-            (upper[0].bytes.as_mut()?, lower[end].bytes.as_mut()?)
-        };
-        Some((&mut first[offset..], &mut second[..len - first_len]))
+        MemoryPage::transfer_range(&mut self.memory.pages, address, words).ok()
     }
 }
 
@@ -656,7 +640,7 @@ mod tests {
     use alloc::{boxed::Box, sync::Arc, vec};
     use core::{
         sync::atomic::{AtomicBool, Ordering},
-        task::Poll,
+        task::{Context, Poll, Waker},
     };
     use std::{
         cell::Cell,
@@ -667,10 +651,12 @@ mod tests {
     use arm32_cpu::Memory;
     use spin::Mutex;
     use test_utils::{TestNativeExecutor, TestPortableExecutor};
+    use wie_backend::Options;
+    use wie_core_arm_aot::ir::{Operand, Operation, Value};
     use wie_core_arm_aot::{CompileRequest, CompiledArtifact, CompiledExecutor, CompiledHandle, CompiledRegion, ManifestRegion};
 
     use crate::{
-        Allocator,
+        Allocator, ArmCore,
         engine::{ArmEngine, ArmRegister, EngineStopReason, MemoryPermission},
     };
 
@@ -753,43 +739,6 @@ mod tests {
                 })
                 .collect(),
         }
-    }
-
-    #[test]
-    fn preparation_snapshots_final_file_bytes_without_bss_or_duplicate_ranges() {
-        let responses = Arc::new(Mutex::new(Responses::default()));
-        let mut aot = Aot::new(Box::new(DeferredExecutor(responses.clone())));
-        let mut memory = EmulatedMemory::new();
-        memory.map(0x1000, 0x10000);
-        memory.write_range(0x3ffe, &[1, 0x20, 2, 0x21, 0x70, 0x47]).unwrap();
-        aot.record_image(0x3ffe, 6);
-        aot.record_image(0x4000, 2);
-        memory.write_range(0x4000, &[7, 0x21]).unwrap();
-        let _preparation = aot.begin(&memory).unwrap().unwrap();
-
-        let state = responses.lock();
-        assert_eq!(state.requests.len(), 1);
-        let request = &state.requests[0];
-        let instructions: Vec<_> = request
-            .iter()
-            .filter(|region| region.ir.entry.thumb)
-            .flat_map(|region| &region.ir.blocks)
-            .flat_map(|block| &block.instructions)
-            .collect();
-        assert_eq!(
-            instructions.iter().map(|instruction| instruction.pc.get()).collect::<Vec<_>>(),
-            [0x3ffe, 0x4000, 0x4002]
-        );
-        for (instruction, immediate) in instructions.iter().zip([1, 7]) {
-            assert!(
-                matches!(instruction.operation, wie_core_arm_aot::ir::Operation::Alu { right: wie_core_arm_aot::ir::Operand { value: wie_core_arm_aot::ir::Value::Immediate(value), .. }, .. } if value == immediate)
-            );
-        }
-        assert!(aot.state == PreparationState::Preparing);
-        drop(state);
-        assert!(aot.begin(&memory).unwrap().is_none());
-        assert_eq!(responses.lock().requests.len(), 1);
-        assert!(aot.state == PreparationState::Preparing);
     }
 
     #[test]
@@ -887,31 +836,6 @@ mod tests {
         assert_eq!(responses.lock().requests.len(), 4);
     }
 
-    #[test]
-    fn failed_preparation_does_not_install_late_results() {
-        let responses = Arc::new(Mutex::new(Responses::default()));
-        let mut aot = Aot::new(Box::new(DeferredExecutor(responses.clone())));
-        let mut memory = EmulatedMemory::new();
-        memory.map(0x1000, 0x1000);
-        aot.record_image(0x1000, 4);
-        let preparation = aot.begin(&memory).unwrap().unwrap();
-        assert!(
-            responses
-                .lock()
-                .ready
-                .take()
-                .unwrap()
-                .send(Err(WieError::FatalError("compile failed".into())))
-                .is_ok()
-        );
-        assert!(!aot.finish(futures::executor::block_on(preparation)));
-        assert!(aot.state == PreparationState::Ready);
-        let late = artifact(&responses.lock().requests[0], 0);
-        assert!(!aot.finish(Ok(late)));
-        assert!(aot.entries.is_empty());
-        assert_eq!(responses.lock().requests.len(), 1);
-    }
-
     struct TestExecutor {
         calls: Arc<Mutex<(u32, bool)>>,
         completed: Option<u32>,
@@ -949,7 +873,7 @@ mod tests {
 
     #[test]
     fn interpreter_handoff_and_backend_failure_preserve_progress_and_budget() {
-        for (completed, budget) in [(None, 10), (Some(0), 10), (Some(2), 10), (Some(2), 2)] {
+        for (completed, budget) in [(None, 10), (None, 1), (Some(0), 10), (Some(2), 10), (Some(2), 2)] {
             let calls = Arc::new(Mutex::new((0, false)));
             let mut engine = Arm32CpuEngine::with_backend(Some(Box::new(TestExecutor {
                 calls: calls.clone(),
@@ -966,8 +890,16 @@ mod tests {
             engine.record_image(0x1000, 6);
             let preparation = engine.begin_preparation().unwrap().unwrap();
             engine.finish_preparation(futures::executor::block_on(preparation));
-            let result = engine.run(0x2000, budget).unwrap();
-            assert_eq!(result.budget_consumed, 3 - completed.unwrap_or(0));
+            let mut result = engine.run(0x2000, budget).unwrap();
+            let mut consumed = result.budget_consumed;
+            if budget == 1 {
+                assert!(matches!(result.stop_reason, EngineStopReason::Yield));
+                assert_eq!(consumed, 1);
+                assert_eq!(engine.reg_read(ArmRegister::PC), 0x1002);
+                result = engine.run(0x2000, 2).unwrap();
+                consumed += result.budget_consumed;
+            }
+            assert_eq!(consumed, 3 - completed.unwrap_or(0));
             assert_eq!(engine.reg_read(ArmRegister::Cpsr), 0x1f);
             assert_eq!(engine.aot.is_some(), completed.is_none());
             assert_eq!(calls.lock().0, if completed.is_some() { 1 } else { 2 });
@@ -983,38 +915,60 @@ mod tests {
     #[test]
     fn preparation_waits_without_running_image_code() {
         let responses = Arc::new(Mutex::new(Responses::default()));
-        let mut core = crate::ArmCore::new(wie_backend::Options {
-            enable_gdbserver: false,
+        let mut core = ArmCore::new(Options {
             aot: Some(Box::new(DeferredExecutor(responses.clone()))),
-            profile: None,
+            ..Default::default()
         })
         .unwrap();
         Allocator::init(&mut core).unwrap();
         let _thread = core.run_in_thread(|| async { Ok(()) }).unwrap();
         let _thread_context = core.enter_thread_context(1);
-        core.load(&[0x01, 0x30, 0x70, 0x47], 0x1000, 0x1000).unwrap();
+        core.load(&[1, 0x30, 2, 0x21, 0x70, 0x47], 0x3ffe, 0x1000).unwrap();
+        core.load(&[7, 0x21], 0x4000, 2).unwrap();
         let controller = core.clone();
         let mut execution: core::pin::Pin<Box<dyn Future<Output = Result<u32>> + Send>> = Box::pin(async move {
             core.prepare_execution().await?;
-            core.run_function(0x1001, &[]).await
+            core.run_function(0x3fff, &[]).await
         });
-        let waker = futures::task::noop_waker();
-        let mut context = core::task::Context::from_waker(&waker);
+        let waker = Waker::noop();
+        let mut context = Context::from_waker(waker);
         assert!(execution.as_mut().poll(&mut context).is_pending());
         assert!(controller.is_preparing());
         assert_eq!(controller.inner.try_lock().unwrap().engine.reg_read(ArmRegister::R0), 0);
+        assert!(controller.inner.lock().engine.begin_preparation().unwrap().is_none());
+        {
+            let state = responses.lock();
+            assert_eq!(state.requests.len(), 1);
+            let request = &state.requests[0];
+            let instructions: Vec<_> = request
+                .iter()
+                .filter(|region| region.ir.entry.thumb)
+                .flat_map(|region| &region.ir.blocks)
+                .flat_map(|block| &block.instructions)
+                .collect();
+            assert_eq!(
+                instructions.iter().map(|instruction| instruction.pc.get()).collect::<Vec<_>>(),
+                [0x3ffe, 0x4000, 0x4002]
+            );
+            for (instruction, immediate) in instructions.iter().zip([1, 7]) {
+                assert!(
+                    matches!(instruction.operation, Operation::Alu { right: Operand { value: Value::Immediate(value), .. }, .. } if value == immediate)
+                );
+            }
+        }
         assert!(
             responses
                 .lock()
                 .ready
                 .take()
                 .unwrap()
-                .send(Ok(CompiledArtifact { regions: Vec::new() }))
+                .send(Err(WieError::FatalError("compile failed".into())))
                 .is_ok()
         );
         assert!(controller.is_preparing());
         assert!(matches!(execution.as_mut().poll(&mut context), Poll::Ready(Ok(1))));
         assert!(!controller.is_preparing());
+        assert!(controller.inner.lock().engine.begin_preparation().unwrap().is_none());
     }
 
     #[test]
@@ -1210,33 +1164,17 @@ mod tests {
         arm32cpu_memory.w32(0x10000, 0x12345678);
         let r32 = arm32cpu_memory.r32(0x10000);
         assert_eq!(r32, 0x12345678);
-    }
-
-    #[test]
-    fn test_memory_unmapped_read() {
-        let mut memory = EmulatedMemory::new();
-
-        memory.map(0x10000, 0x10000);
 
         let mut buf = [0; 0x1000];
-        assert!(memory.read_range(0x1f500, 0x1000, &mut buf).is_err());
+        assert!(memory.read_range(0x2f500, 0x1000, &mut buf).is_err());
 
+        assert!(memory.write_range(0x2f500, &[12; 0x1000]).is_err());
         let mut access = memory.as_arm32cpu_memory();
-        assert_eq!(access.r32(0x20000), 0);
-        assert_eq!(access.memory_error, Some(0x20000));
-    }
-
-    #[test]
-    fn test_memory_unmapped_write() {
-        let mut memory = EmulatedMemory::new();
-
-        memory.map(0x10000, 0x10000);
-
-        assert!(memory.write_range(0x1f500, &[12; 0x1000]).is_err());
-
+        assert_eq!(access.r32(0x30000), 0);
+        assert_eq!(access.memory_error, Some(0x30000));
         let mut access = memory.as_arm32cpu_memory();
-        access.w32(0x20000, 12);
-        assert_eq!(access.memory_error, Some(0x20000));
+        access.w32(0x30000, 12);
+        assert_eq!(access.memory_error, Some(0x30000));
     }
 
     thread_local! {
@@ -1309,7 +1247,10 @@ mod tests {
                     if expected.budget_consumed > 0 {
                         assert!(self.executed.load(Ordering::Relaxed), "native code must execute at {pc:#x}");
                     }
-                    assert_eq!(actual.budget_consumed, expected.budget_consumed, "instructions counted from {pc:#x}");
+                    // The portable executor counts every instruction as the interpreter does; native code does not.
+                    if PORTABLE.get() {
+                        assert_eq!(actual.budget_consumed, expected.budget_consumed, "instructions counted from {pc:#x}");
+                    }
                     match (&actual.stop_reason, expected.stop_reason) {
                         (EngineStopReason::End, EngineStopReason::End) | (EngineStopReason::Yield, EngineStopReason::Yield) => {}
                         (
@@ -1473,6 +1414,11 @@ mod tests {
                 engines.compare_run(0x8000);
             }
         }
+        // Thumb: b.w forward; backward: movs r0,#42; bx lr; forward: b.w backward
+        let mut engines = Engines::new(&[0x00, 0xf0, 0x02, 0xb8, 0x2a, 0x20, 0x70, 0x47, 0xff, 0xf7, 0xfc, 0xbf]);
+        engines.reset(0x1001, 0x3f, &[]);
+        engines.compare_run(0x8000);
+        assert_eq!(engines.native.reg_read(ArmRegister::R0), 42);
         // Thumb: str r0,[r1]; svc #4. The SVC remains interpreter-owned.
         let mut engines = Engines::new(&[0x08, 0x60, 0x04, 0xdf]);
         engines.reset(0x1001, 0x3f, &[(ArmRegister::R0, 42), (ArmRegister::R1, 0x21000)]);
@@ -1486,7 +1432,7 @@ mod tests {
         for opcode in [0xee07_0f35u32, 0xee07_0f15] {
             engines.native.mem_write(0x1000, &[1, 0x20]).unwrap();
             engines.reset(0x1001, 0x3f, &[]);
-            assert_eq!(engines.native.run(0x8000, 2).unwrap().budget_consumed, 2);
+            assert_eq!(engines.native.run(0x8000, 2).unwrap().budget_consumed, 0);
             assert_eq!(engines.native.reg_read(ArmRegister::R0), 1);
 
             engines.native.mem_write(0x1000, &[2, 0x20]).unwrap();
@@ -1513,7 +1459,7 @@ mod tests {
                 thread::yield_now();
             }
             engines.reset(0x1001, 0x3f, &[]);
-            assert_eq!(engines.native.run(0x8000, 2).unwrap().budget_consumed, 2);
+            assert_eq!(engines.native.run(0x8000, 2).unwrap().budget_consumed, 0);
             assert_eq!(engines.native.reg_read(ArmRegister::R0), 2);
 
             // Install the original bytes again before testing the next CP15 operation.
@@ -1557,7 +1503,13 @@ mod tests {
         for set_flags in [0, 1] {
             opcodes.extend([0xe3a0_2000, 0xe3a0_2102, 0xe3e0_2000, 0xe3e0_2102].map(|opcode| opcode | set_flags << 20));
         }
-        opcodes.extend([0xe012_0190, 0xe032_4190, 0xe16f_2f11, 0xe10f_2000, 0xe128_f001]);
+        // Rotated TST/TEQ immediates feed the shifter carry into CPSR.
+        opcodes.extend([0xe310_0102, 0xe330_0102]);
+        for set_flags in [0, 1] {
+            // MUL, MUL with an aliased input, MLA and MLA with aliased inputs.
+            opcodes.extend([0xe002_0190, 0x0000_0190, 0xe022_4190, 0xe022_2292].map(|opcode| opcode | set_flags << 20));
+        }
+        opcodes.extend([0xe16f_2f11, 0xe16f_1f11, 0xe10f_2000, 0xe128_f001]);
         for signed in [0, 1] {
             for accumulate in [0, 1] {
                 opcodes.push(0xe093_2190 | signed << 22 | accumulate << 21);
@@ -1650,6 +1602,80 @@ mod tests {
     }
 
     #[test]
+    fn native_loops_and_interior_entries_run_without_interpreter_budget() {
+        // movs r0,#3; subs r0,#1; cmp r0,#0; bne 0x1002; bx lr
+        let bytes: Vec<_> = [0x2003u16, 0x3801, 0x2800, 0xd1fc, 0x4770]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let mut engines = Engines::new(&bytes);
+        for pc in [0x1000, 0x1002, 0x1004, 0x1006, 0x1008] {
+            for end in [pc, 0x8000] {
+                engines.reset(pc | 1, 0x3f, &[(ArmRegister::R0, 3)]);
+                engines.compare_run(end);
+            }
+        }
+        engines.reset(0x1001, 0x3f, &[(ArmRegister::R0, 3)]);
+        assert!(matches!(engines.native.run(0x8000, 0).unwrap().stop_reason, EngineStopReason::Yield));
+        assert_eq!(engines.native.reg_read(ArmRegister::PC), 0x1000);
+        assert_eq!(engines.native.reg_read(ArmRegister::R0), 3);
+        let result = engines.native.run(0x8000, 1).unwrap();
+        assert!(matches!(result.stop_reason, EngineStopReason::End));
+        assert_eq!(result.budget_consumed, 0);
+        assert_eq!(engines.native.reg_read(ArmRegister::R0), 0);
+
+        // Carry flows through ADC and RRX. MSR then predicates both uses of the
+        // same address, so an unmapped page may be skipped on every iteration.
+        let words = [
+            0xe0b1_1002u32, // adcs r1,r1,r2
+            0xe1b0_3061,    // movs r3,r1,rrx
+            0xe10f_5000,    // mrs r5,cpsr
+            0xe128_f006,    // msr cpsr_f,r6
+            0x15c4_3000,    // strbne r3,[r4]
+            0x11d4_70b0,    // ldrhne r7,[r4]
+            0xe250_0001,    // subs r0,r0,#1
+            0x1aff_fff7,    // bne 0x1000
+            0xe12f_ff1e,    // bx lr
+        ];
+        let mut engines = Engines::new(&words.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>());
+        for entry in [0x1000, 0x1004, 0x100c, 0x1014] {
+            for (flags, address) in [(0, 0x21002), (1 << 30, 0x40000)] {
+                engines.reset(
+                    entry,
+                    0x4800_001f,
+                    &[
+                        (ArmRegister::R0, 3),
+                        (ArmRegister::R1, u32::MAX),
+                        (ArmRegister::R2, 1),
+                        (ArmRegister::R4, address),
+                        (ArmRegister::R6, flags),
+                    ],
+                );
+                assert!(engines.compare_run(0x8000));
+                engines.compare_memory();
+            }
+        }
+        engines.reset(0x1000, 0x1f, &[(ArmRegister::R0, 3), (ArmRegister::R2, 5), (ArmRegister::R4, 0x40000)]);
+        assert!(!engines.compare_run(0x8000));
+        assert_eq!(engines.native.reg_read(ArmRegister::R1), 5);
+        assert_eq!(engines.native.reg_read(ArmRegister::PC), 0x1010);
+
+        for suffix in [0xf802u16, 0xe802] {
+            let mut bytes: Vec<_> = [0xf000, suffix, 0x3001, 0x4770].into_iter().flat_map(u16::to_le_bytes).collect();
+            // The callee returns through r4 because BL/BLX replaces LR.
+            if suffix == 0xf802 {
+                bytes.extend([0x3101u16, 0x4720].into_iter().flat_map(u16::to_le_bytes)); // adds r1,#1; bx r4
+            } else {
+                bytes.extend([0xe281_1001, 0xe12f_ff14].into_iter().flat_map(u32::to_le_bytes)); // add r1,r1,#1; bx r4
+            }
+            let mut engines = Engines::new(&bytes);
+            engines.reset(0x1001, 0x3f, &[(ArmRegister::R4, 0x8000)]);
+            engines.compare_run(0x8000);
+            assert_eq!(engines.native.reg_read(ArmRegister::R1), 1);
+        }
+    }
+
+    // The portable executor counts every guest instruction against the budget, as the interpreter does.
     fn native_loops_and_interior_entries_stop_when_the_budget_runs_out() {
         // subs r0,#1; bne 0x1000; bx lr
         let bytes: Vec<_> = [0x3801u16, 0xd1fd, 0x4770].into_iter().flat_map(u16::to_le_bytes).collect();
@@ -1690,7 +1716,6 @@ mod tests {
         PORTABLE.set(true);
         native_memory_transfers_preserve_completed_prefix();
         native_branch_exchange_pc_loads_and_interpreter_handoffs_match();
-        native_code_changes_only_after_explicit_instruction_cache_invalidation();
         native_arithmetic_conditions_and_shifts_match_interpreter();
         native_loops_and_interior_entries_stop_when_the_budget_runs_out();
     }

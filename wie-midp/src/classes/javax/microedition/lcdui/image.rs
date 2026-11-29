@@ -1,93 +1,58 @@
 use alloc::{borrow::Cow, boxed::Box, collections::VecDeque, format, vec, vec::Vec};
 use core::cell::RefCell;
 
-use bytemuck::{Zeroable, cast_vec};
-
+use bytemuck::{Zeroable, cast_slice, cast_vec};
 use jvm::{
-    Array, ArrayRawBufferMut, ClassInstanceRef, Jvm, Result as JvmResult,
-    runtime::{JavaIoInputStream, JavaLangClassLoader, JavaLangString},
+    Array, ArrayRawBufferMut, ClassInstance, ClassInstanceRef, Jvm, Result as JvmResult,
+    runtime::{JavaIoInputStream, JavaLangString},
 };
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
-use rustjava_runtime::classes::java::lang::String;
+use jvm_class_proto::{java_class, java_methods};
+use rustjava_runtime::classes::java::{io::InputStream, lang::String};
 
 use wie_backend::canvas::{
-    ArgbPixel, Canvas, Color, Image as BackendImage, ImageBuffer, ImageBufferCanvas, PixelType, Rgb332Pixel, Rgb565Pixel, VecImageBuffer,
-    decode_image,
+    ArgbPixel, Canvas, Color, Image as BackendImage, ImageBuffer, ImageBufferCanvas, PixelType, Rgb332Pixel, Rgb565Pixel, decode_image,
 };
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::{JvmSupport, WieJvmContext};
 
 use crate::classes::javax::microedition::lcdui::Graphics;
 
 // class javax.microedition.lcdui.Image
-pub struct Image;
+#[java_class(name = "javax/microedition/lcdui/Image", public)]
+pub struct Image {
+    #[field(private)]
+    w: i32,
+    #[field(private)]
+    h: i32,
+    #[field(private)]
+    imgData: ClassInstanceRef<Array<i8>>,
+    #[field(private)]
+    bpl: i32,
+    #[field(private)]
+    mutable: bool,
+}
 
+#[java_methods]
 impl Image {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "javax/microedition/lcdui/Image",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                // SKVM exposes a public no-argument constructor.
-                JavaMethodProto::new("<init>", "()V", Self::init_empty, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("<init>", "(II[BI)V", Self::init, MethodAccessFlags::empty()),
-                JavaMethodProto::new("getWidth", "()I", Self::get_width, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getHeight", "()I", Self::get_height, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "getGraphics",
-                    "()Ljavax/microedition/lcdui/Graphics;",
-                    Self::get_graphics,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new(
-                    "createImage",
-                    "(II)Ljavax/microedition/lcdui/Image;",
-                    Self::create_image,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "createImage",
-                    "([BII)Ljavax/microedition/lcdui/Image;",
-                    Self::create_image_from_data,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "createImage",
-                    "(Ljava/lang/String;)Ljavax/microedition/lcdui/Image;",
-                    Self::create_image_from_name,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "createImage",
-                    "(Ljavax/microedition/lcdui/Image;IIIII)Ljavax/microedition/lcdui/Image;",
-                    Self::create_image_from_region,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new("getRGB", "([IIIIIII)V", Self::get_rgb, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "createRGBImage",
-                    "([IIIZ)Ljavax/microedition/lcdui/Image;",
-                    Self::create_rgb_image,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "createImage",
-                    "(Ljavax/microedition/lcdui/Image;)Ljavax/microedition/lcdui/Image;",
-                    Self::create_image_from_image,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-            ],
-            fields: vec![
-                JavaFieldProto::new("w", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("h", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("imgData", "[B", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("bpl", "I", FieldAccessFlags::PRIVATE),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
+    // The SK-VM Image has a public no-argument constructor and the titles use it: for a placeholder a
+    // field holds until a real image is loaded, or (디지몬 RPG II) to touch the class. It is an empty
+    // image, 0 by 0, which draws nothing.
+    #[method(constructor, public)]
+    async fn init_empty(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.lcdui.Image::<init>({this:?})");
+
+        let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
+
+        let img_data = jvm.instantiate_array("B", 0).await?;
+        jvm.put_field(&mut this, "javax/microedition/lcdui/Image", "w", "I", 0).await?;
+        jvm.put_field(&mut this, "javax/microedition/lcdui/Image", "h", "I", 0).await?;
+        jvm.put_field(&mut this, "javax/microedition/lcdui/Image", "imgData", "[B", img_data)
+            .await?;
+        jvm.put_field(&mut this, "javax/microedition/lcdui/Image", "bpl", "I", 0).await?;
+
+        Ok(())
     }
 
+    #[method(constructor)]
     async fn init(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -110,41 +75,26 @@ impl Image {
         Ok(())
     }
 
-    // The SK-VM Image has a public no-argument constructor and the titles use it: for a placeholder a
-    // field holds until a real image is loaded, or (디지몬 RPG II) to touch the class. It is an empty
-    // image, 0 by 0, which draws nothing.
-    async fn init_empty(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
-        tracing::debug!("javax.microedition.lcdui.Image::<init>({this:?})");
-
-        let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
-
-        let img_data = jvm.instantiate_array("B", 0).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Image", "w", "I", 0).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Image", "h", "I", 0).await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Image", "imgData", "[B", img_data)
-            .await?;
-        jvm.put_field(&mut this, "javax/microedition/lcdui/Image", "bpl", "I", 0).await?;
-
-        Ok(())
-    }
-
+    #[method(public, static)]
     async fn create_image(jvm: &Jvm, _: &mut WieJvmContext, width: i32, height: i32) -> JvmResult<ClassInstanceRef<Image>> {
         tracing::debug!("javax.microedition.lcdui.Image::createImage({width}, {height})");
 
         let bytes_per_pixel = 4;
 
-        Self::create_image_instance(
+        let mut image = Self::create_image_instance(
             jvm,
             width as _,
             height as _,
-            &vec![0; (width * height * bytes_per_pixel) as usize],
+            &vec![255; (width * height * bytes_per_pixel) as usize],
             bytes_per_pixel as _,
         )
-        .await
+        .await?;
+        jvm.put_field(&mut image, "javax/microedition/lcdui/Image", "mutable", "Z", true).await?;
+
+        Ok(image)
     }
 
-    /// MIDP 2.0: an image of `width` x `height` from ARGB pixels in row order. Without
-    /// `process_alpha` every pixel is opaque, whatever its alpha byte says.
+    #[method(name = "createRGBImage", public, static)]
     async fn create_rgb_image(
         jvm: &Jvm,
         _: &mut WieJvmContext,
@@ -160,163 +110,47 @@ impl Image {
         }
         if width <= 0 || height <= 0 {
             return Err(jvm
-                .exception("java/lang/IllegalArgumentException", "width and height must be positive")
+                .exception("java/lang/IllegalArgumentException", "image dimensions must be positive")
                 .await);
         }
-        let count = width as usize * height as usize;
-        if jvm.array_length(&rgb).await? < count {
-            return Err(jvm.exception("java/lang/ArrayIndexOutOfBoundsException", "rgb is too short").await);
+        let count = i64::from(width) * i64::from(height);
+        if count > jvm.array_length(&rgb).await? as i64 {
+            return Err(jvm.exception("java/lang/ArrayIndexOutOfBoundsException", "rgb is too small").await);
         }
 
-        let pixels: Vec<i32> = jvm.load_array(&rgb, 0, count).await?;
-        let mut data = Vec::with_capacity(count * 4);
-        for pixel in pixels {
-            let pixel = if process_alpha { pixel as u32 } else { pixel as u32 | 0xff00_0000 };
-            data.extend_from_slice(&pixel.to_le_bytes());
-        }
-
-        Self::create_image_instance(jvm, width as _, height as _, &data, 4).await
-    }
-
-    /// MIDP 2.0: a new image holding a region of `source`, turned by a `Sprite` transform.
-    #[allow(clippy::too_many_arguments)]
-    async fn create_image_from_region(
-        jvm: &Jvm,
-        _: &mut WieJvmContext,
-        source: ClassInstanceRef<Image>,
-        x: i32,
-        y: i32,
-        width: i32,
-        height: i32,
-        transform: i32,
-    ) -> JvmResult<ClassInstanceRef<Image>> {
-        tracing::debug!("javax.microedition.lcdui.Image::createImage({source:?}, {x}, {y}, {width}, {height}, {transform})");
-
-        if source.is_null() {
-            return Err(jvm.exception("java/lang/NullPointerException", "image is null").await);
-        }
-        let image = Self::image(jvm, &source).await?;
-        if width <= 0 || height <= 0 || x < 0 || y < 0 || x + width > image.width() as i32 || y + height > image.height() as i32 {
-            return Err(jvm.exception("java/lang/IllegalArgumentException", "region is outside the image").await);
-        }
-        let Some(region) = Self::transformed_region(&*image, x, y, width as u32, height as u32, transform) else {
-            return Err(jvm.exception("java/lang/IllegalArgumentException", "invalid transform").await);
-        };
-
-        let mut data = Vec::with_capacity(region.width() as usize * region.height() as usize * 4);
-        for row in 0..region.height() as i32 {
-            for column in 0..region.width() as i32 {
-                data.extend_from_slice(&ArgbPixel::from_color(region.get_pixel(column, row)).to_le_bytes());
+        let mut pixels: Vec<i32> = jvm.load_array(&rgb, 0, count as usize).await?;
+        if !process_alpha {
+            for pixel in &mut pixels {
+                *pixel |= 0xff000000u32 as i32;
             }
         }
-
-        Self::create_image_instance(jvm, region.width(), region.height(), &data, 4).await
+        Self::create_image_instance(jvm, width as _, height as _, cast_slice(&pixels), 4).await
     }
 
-    /// MIDP 2.0: copies a region's pixels as ARGB ints into `rgb`, row after row `scan_length` apart.
-    #[allow(clippy::too_many_arguments)]
-    async fn get_rgb(
-        jvm: &Jvm,
-        _: &mut WieJvmContext,
-        this: ClassInstanceRef<Self>,
-        mut rgb: ClassInstanceRef<Array<i32>>,
-        offset: i32,
-        scan_length: i32,
-        x: i32,
-        y: i32,
-        width: i32,
-        height: i32,
-    ) -> JvmResult<()> {
-        tracing::debug!("javax.microedition.lcdui.Image::getRGB({this:?}, {rgb:?}, {offset}, {scan_length}, {x}, {y}, {width}, {height})");
-
-        if rgb.is_null() {
-            return Err(jvm.exception("java/lang/NullPointerException", "rgb is null").await);
-        }
-        let image = Self::image(jvm, &this).await?;
-        if x < 0 || y < 0 || width < 0 || height < 0 || x + width > image.width() as i32 || y + height > image.height() as i32 {
-            return Err(jvm.exception("java/lang/IllegalArgumentException", "region is outside the image").await);
-        }
-        let length = jvm.array_length(&rgb).await? as i64;
-        for row in 0..height {
-            let start = offset as i64 + row as i64 * scan_length as i64;
-            if start < 0 || start + width as i64 > length {
-                return Err(jvm.exception("java/lang/ArrayIndexOutOfBoundsException", "rgb is too short").await);
-            }
-            let pixels = (0..width)
-                .map(|column| ArgbPixel::from_color(image.get_pixel(x + column, y + row)) as i32)
-                .collect::<Vec<_>>();
-            jvm.store_array(&mut rgb, start as usize, pixels).await?;
-        }
-
-        Ok(())
-    }
-
-    /// A region of `source` turned by one of the eight `Sprite` transforms, or `None` for any other
-    /// value. A quarter turn swaps the region's width and height.
-    pub fn transformed_region(
-        source: &dyn BackendImage,
-        x: i32,
-        y: i32,
-        width: u32,
-        height: u32,
-        transform: i32,
-    ) -> Option<VecImageBuffer<ArgbPixel>> {
-        // Where a source pixel (column, row) of the region lands: (TRANS_NONE 0, MIRROR_ROT180 1,
-        // MIRROR 2, ROT180 3, MIRROR_ROT270 4, ROT90 5, ROT270 6, MIRROR_ROT90 7).
-        let (w, h) = (width as i32, height as i32);
-        let place: fn(i32, i32, i32, i32) -> (i32, i32) = match transform {
-            0 => |c, r, _, _| (c, r),
-            1 => |c, r, _, h| (c, h - 1 - r),
-            2 => |c, r, w, _| (w - 1 - c, r),
-            3 => |c, r, w, h| (w - 1 - c, h - 1 - r),
-            4 => |c, r, _, _| (r, c),
-            5 => |c, r, _, h| (h - 1 - r, c),
-            6 => |c, r, w, _| (r, w - 1 - c),
-            7 => |c, r, w, h| (h - 1 - r, w - 1 - c),
-            _ => return None,
-        };
-        let (out_width, out_height) = if transform >= 4 { (height, width) } else { (width, height) };
-
-        let mut region = VecImageBuffer::<ArgbPixel>::new(out_width, out_height);
-        for row in 0..h {
-            for column in 0..w {
-                let (to_x, to_y) = place(column, row, w, h);
-                region.put_pixel(to_x, to_y, source.get_pixel(x + column, y + row));
-            }
-        }
-
-        Some(region)
-    }
-
+    #[method(name = "createImage", public, static)]
     async fn create_image_from_name(jvm: &Jvm, _: &mut WieJvmContext, name: ClassInstanceRef<String>) -> JvmResult<ClassInstanceRef<Image>> {
         tracing::debug!("javax.microedition.lcdui.Image::createImage({name:?})");
 
         let name = JavaLangString::to_rust_string(jvm, &name).await?;
 
-        let class_loader = JavaLangClassLoader::get_system_class_loader(jvm).await?;
-        let stream = JavaLangClassLoader::get_resource_as_stream(jvm, &class_loader, &name).await?;
-        let Some(stream) = stream else {
+        let Some(stream) = JvmSupport::open_resource(jvm, &name).await? else {
             let exception = jvm
                 .exception("java/io/FileNotFoundException", &format!("Resource not found: {name}"))
                 .await;
             return Err(exception);
         };
 
-        let image_data = JavaIoInputStream::read_until_end(jvm, &stream).await?;
-        let image_data_len = image_data.len() as i32;
-
-        let mut image_array = jvm.instantiate_array("B", image_data_len as _).await?;
-        jvm.array_raw_buffer_mut(&mut image_array).await?.write(0, &image_data)?;
-
+        // The stream overload reports undecodable data as an IOException, which this overload requires as well.
         jvm.invoke_static(
             "javax/microedition/lcdui/Image",
             "createImage",
-            "([BII)Ljavax/microedition/lcdui/Image;",
-            (image_array, 0, image_data_len),
+            "(Ljava/io/InputStream;)Ljavax/microedition/lcdui/Image;",
+            (stream,),
         )
         .await
     }
 
+    #[method(name = "createImage", public, static)]
     async fn create_image_from_data(
         jvm: &Jvm,
         _: &mut WieJvmContext,
@@ -344,6 +178,7 @@ impl Image {
         Self::create_image_instance(jvm, image.width(), image.height(), &image.raw(), image.bytes_per_pixel()).await
     }
 
+    #[method(name = "createImage", public, static)]
     async fn create_image_from_image(jvm: &Jvm, _: &mut WieJvmContext, image: ClassInstanceRef<Image>) -> JvmResult<ClassInstanceRef<Image>> {
         tracing::debug!("javax.microedition.lcdui.Image::createImage({image:?})");
 
@@ -352,22 +187,179 @@ impl Image {
         Self::create_image_instance(jvm, src_image.width(), src_image.height(), &src_image.raw(), src_image.bytes_per_pixel()).await
     }
 
+    #[allow(clippy::too_many_arguments)]
+    #[method(name = "createImage", public, static)]
+    async fn create_image_from_region(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        image: ClassInstanceRef<Image>,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        transform: i32,
+    ) -> JvmResult<ClassInstanceRef<Image>> {
+        tracing::debug!("javax.microedition.lcdui.Image::createImage({image:?}, {x}, {y}, {width}, {height}, {transform})");
+
+        if image.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "image is null").await);
+        }
+
+        let src_image = Image::image(jvm, &image).await?;
+        let region = if width > 0 && height > 0 {
+            Self::transform_region(&*src_image, x, y, width, height, transform)
+        } else {
+            None
+        };
+        let Some((width, height, pixels)) = region else {
+            return Err(jvm
+                .exception("java/lang/IllegalArgumentException", "Invalid image region or transform")
+                .await);
+        };
+
+        Self::create_image_instance(jvm, width as _, height as _, cast_slice(&pixels), 4).await
+    }
+
+    // Copies a source region as ARGB pixels with a Sprite transform applied, returning the resulting size.
+    // Returns None when the transform is unknown or the region leaves the source bounds.
+    pub fn transform_region(src: &dyn BackendImage, x: i32, y: i32, width: i32, height: i32, transform: i32) -> Option<(i32, i32, Vec<u32>)> {
+        let in_bounds = x >= 0
+            && y >= 0
+            && width >= 0
+            && height >= 0
+            && x as i64 + width as i64 <= src.width() as i64
+            && y as i64 + height as i64 <= src.height() as i64;
+        if !in_bounds || !(0..8).contains(&transform) {
+            return None;
+        }
+
+        // Transforms 4 to 7 include a quarter turn, which swaps the output dimensions.
+        let (out_width, out_height) = if transform >= 4 { (height, width) } else { (width, height) };
+        let mut pixels = Vec::with_capacity((out_width * out_height) as usize);
+        for out_y in 0..out_height {
+            for out_x in 0..out_width {
+                let (src_x, src_y) = Self::transform_source(transform, width, height, out_x, out_y);
+                pixels.push(ArgbPixel::from_color(src.get_pixel(x + src_x, y + src_y)));
+            }
+        }
+
+        Some((out_width, out_height, pixels))
+    }
+
+    // Maps a pixel of a transformed region back to its position in the untransformed width x height region.
+    pub fn transform_source(transform: i32, width: i32, height: i32, out_x: i32, out_y: i32) -> (i32, i32) {
+        match transform {
+            1 => (out_x, height - 1 - out_y),             // TRANS_MIRROR_ROT180
+            2 => (width - 1 - out_x, out_y),              // TRANS_MIRROR
+            3 => (width - 1 - out_x, height - 1 - out_y), // TRANS_ROT180
+            4 => (out_y, out_x),                          // TRANS_MIRROR_ROT270
+            5 => (out_y, height - 1 - out_x),             // TRANS_ROT90
+            6 => (width - 1 - out_y, out_x),              // TRANS_ROT270
+            7 => (width - 1 - out_y, height - 1 - out_x), // TRANS_MIRROR_ROT90
+            _ => (out_x, out_y),                          // TRANS_NONE
+        }
+    }
+
+    #[method(name = "createImage", public, static)]
+    async fn create_image_from_stream(jvm: &Jvm, _: &mut WieJvmContext, stream: ClassInstanceRef<InputStream>) -> JvmResult<ClassInstanceRef<Image>> {
+        tracing::debug!("javax.microedition.lcdui.Image::createImage({stream:?})");
+
+        if stream.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "stream is null").await);
+        }
+
+        let image_data = JavaIoInputStream::read_until_end(jvm, &stream).await?;
+        // Unlike the byte array overload, a stream that cannot be decoded is an I/O failure.
+        let Ok(image) = decode_image(&image_data) else {
+            return Err(jvm.exception("java/io/IOException", "Failed to decode image").await);
+        };
+
+        Self::create_image_instance(jvm, image.width(), image.height(), &image.raw(), image.bytes_per_pixel()).await
+    }
+
+    #[method(public)]
     async fn get_graphics(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Graphics>> {
         tracing::debug!("javax.microedition.lcdui.Image::getGraphics({this:?})");
+
+        let mutable: bool = jvm.get_field(&this, "javax/microedition/lcdui/Image", "mutable", "Z").await?;
+        if !mutable {
+            return Err(jvm.exception("java/lang/IllegalStateException", "image is immutable").await);
+        }
 
         Graphics::new_for_image(jvm, this).await
     }
 
+    #[method(public)]
     async fn get_width(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.lcdui.Image::getWidth({this:?})");
 
         jvm.get_field(&this, "javax/microedition/lcdui/Image", "w", "I").await
     }
 
+    #[method(public)]
     async fn get_height(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.lcdui.Image::getHeight({this:?})");
 
         jvm.get_field(&this, "javax/microedition/lcdui/Image", "h", "I").await
+    }
+
+    #[method(public)]
+    async fn is_mutable(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<bool> {
+        tracing::debug!("javax.microedition.lcdui.Image::isMutable({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/lcdui/Image", "mutable", "Z").await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[method(name = "getRGB", public)]
+    async fn get_rgb(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        mut rgb_data: ClassInstanceRef<Array<i32>>,
+        offset: i32,
+        scanlength: i32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) -> JvmResult<()> {
+        tracing::debug!("javax.microedition.lcdui.Image::getRGB({this:?}, {rgb_data:?}, {offset}, {scanlength}, {x}, {y}, {width}, {height})");
+
+        let image_width: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Image", "w", "I").await?;
+        let image_height: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Image", "h", "I").await?;
+        if x < 0 || y < 0 || i64::from(x) + i64::from(width) > i64::from(image_width) || i64::from(y) + i64::from(height) > i64::from(image_height) {
+            return Err(jvm.exception("java/lang/IllegalArgumentException", "region exceeds image bounds").await);
+        }
+        if width <= 0 || height <= 0 {
+            return Ok(());
+        }
+        if rgb_data.is_null() {
+            return Err(jvm.exception("java/lang/NullPointerException", "rgbData is null").await);
+        }
+        if i64::from(scanlength).abs() < i64::from(width) {
+            return Err(jvm
+                .exception("java/lang/IllegalArgumentException", "scanlength is smaller than width")
+                .await);
+        }
+        let first_row = i64::from(offset);
+        let last_row = first_row + i64::from(height - 1) * i64::from(scanlength);
+        let length = jvm.array_length(&rgb_data).await? as i64;
+        if first_row.min(last_row) < 0 || first_row.max(last_row) + i64::from(width) > length {
+            return Err(jvm
+                .exception("java/lang/ArrayIndexOutOfBoundsException", "destination is too small")
+                .await);
+        }
+
+        let image = Self::image(jvm, &this).await?;
+        for row in 0..height {
+            let pixels: Vec<i32> = (0..width)
+                .map(|column| ArgbPixel::from_color(image.get_pixel(x + column, y + row)) as i32)
+                .collect();
+            let destination = first_row + i64::from(row) * i64::from(scanlength);
+            jvm.store_array(&mut rgb_data, destination as _, pixels).await?;
+        }
+        Ok(())
     }
 
     pub async fn image(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<Box<dyn BackendImage>> {
@@ -395,15 +387,11 @@ impl Image {
     // The pixel array of the image, its width and height and the bytes a pixel takes. An empty image
     // (the no-argument constructor) has no row to measure; treat it as ARGB.
     async fn pixel_array(jvm: &Jvm, this: &ClassInstanceRef<Self>) -> JvmResult<(Box<dyn ArrayRawBufferMut>, i32, i32, i32)> {
-        let [data, width, height, bpl] = jvm
-            .get_fields(
-                this,
-                "javax/microedition/lcdui/Image",
-                [("imgData", "[B"), ("w", "I"), ("h", "I"), ("bpl", "I")],
-            )
-            .await?;
-        let raw_buffer = jvm.array_raw_buffer_mut(&mut data.into()).await?;
-        let (width, height, bpl): (i32, i32, i32) = (width.into(), height.into(), bpl.into());
+        let mut data: Box<dyn ClassInstance> = jvm.get_field(this, "javax/microedition/lcdui/Image", "imgData", "[B").await?;
+        let width: i32 = jvm.get_field(this, "javax/microedition/lcdui/Image", "w", "I").await?;
+        let height: i32 = jvm.get_field(this, "javax/microedition/lcdui/Image", "h", "I").await?;
+        let bpl: i32 = jvm.get_field(this, "javax/microedition/lcdui/Image", "bpl", "I").await?;
+        let raw_buffer = jvm.array_raw_buffer_mut(&mut data).await?;
 
         Ok((raw_buffer, width, height, if width > 0 { bpl / width } else { 4 }))
     }
@@ -625,7 +613,231 @@ where
 
 #[cfg(test)]
 mod tests {
+    use jvm::JavaError;
+
     use super::*;
+
+    #[test]
+    fn rgb_images_copy_pixels_and_validate_reads() -> wie_util::Result<()> {
+        test_utils::run_jvm_test(Box::new([crate::get_protos().into()]), |jvm| async move {
+            let blank: ClassInstanceRef<Image> = jvm
+                .invoke_static(
+                    "javax/microedition/lcdui/Image",
+                    "createImage",
+                    "(II)Ljavax/microedition/lcdui/Image;",
+                    (2, 1),
+                )
+                .await?;
+            assert!(
+                jvm.invoke_virtual::<_, bool>(&blank, "javax/microedition/lcdui/Image", "isMutable", "()Z", ())
+                    .await?
+            );
+            let blank_pixels = jvm.instantiate_array("I", 2).await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &blank,
+                    "javax/microedition/lcdui/Image",
+                    "getRGB",
+                    "([IIIIIII)V",
+                    (blank_pixels.clone(), 0, 2, 0, 0, 2, 1),
+                )
+                .await?;
+            assert_eq!(jvm.load_array::<i32>(&blank_pixels, 0, 2).await?, [-1, -1]);
+            let source = [0x00112233, 0x80445566u32 as i32, 0xff778899u32 as i32, 0xffaabbccu32 as i32];
+            let mut pixels = jvm.instantiate_array("I", source.len()).await?;
+            jvm.store_array(&mut pixels, 0, source).await?;
+            for process_alpha in [true, false] {
+                let image: ClassInstanceRef<Image> = jvm
+                    .invoke_static(
+                        "javax/microedition/lcdui/Image",
+                        "createRGBImage",
+                        "([IIIZ)Ljavax/microedition/lcdui/Image;",
+                        (pixels.clone(), 2, 2, process_alpha),
+                    )
+                    .await?;
+                assert!(
+                    !jvm.invoke_virtual::<_, bool>(&image, "javax/microedition/lcdui/Image", "isMutable", "()Z", ())
+                        .await?
+                );
+                let graphics = jvm
+                    .invoke_virtual::<_, ClassInstanceRef<Graphics>>(
+                        &image,
+                        "javax/microedition/lcdui/Image",
+                        "getGraphics",
+                        "()Ljavax/microedition/lcdui/Graphics;",
+                        (),
+                    )
+                    .await;
+                let Err(JavaError::JavaException(exception)) = graphics else {
+                    panic!("RGB image is mutable")
+                };
+                assert!(jvm.is_instance(&*exception, "java/lang/IllegalStateException"));
+
+                jvm.store_array(&mut pixels, 0, [0i32; 4]).await?;
+                for (offset, scanlength, positions) in [(1, 3, [1, 2, 4, 5]), (4, -3, [4, 5, 1, 2])] {
+                    let mut output = jvm.instantiate_array("I", 7).await?;
+                    jvm.store_array(&mut output, 0, [-1i32; 7]).await?;
+                    let _: () = jvm
+                        .invoke_virtual(
+                            &image,
+                            "javax/microedition/lcdui/Image",
+                            "getRGB",
+                            "([IIIIIII)V",
+                            (output.clone(), offset, scanlength, 0, 0, 2, 2),
+                        )
+                        .await?;
+                    let mut expected = [-1i32; 7];
+                    for (position, color) in positions.into_iter().zip(source) {
+                        expected[position] = if process_alpha { color } else { color | 0xff000000u32 as i32 };
+                    }
+                    assert_eq!(jvm.load_array::<i32>(&output, 0, 7).await?, expected);
+                }
+
+                let mut output = jvm.instantiate_array("I", 4).await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &image,
+                        "javax/microedition/lcdui/Image",
+                        "getRGB",
+                        "([IIIIIII)V",
+                        (output.clone(), 0, 1, 1, 1, 1, 1),
+                    )
+                    .await?;
+                assert_eq!(jvm.load_array::<i32>(&output, 0, 1).await?, [source[3]]);
+
+                // A cropped column, then the whole image rotated a quarter turn clockwise (TRANS_ROT90).
+                for ((x, width, transform), (out_width, out_height), positions) in
+                    [((1, 1, 0), (1, 2), &[1, 3][..]), ((0, 2, 5), (2, 2), &[2, 0, 3, 1][..])]
+                {
+                    let region: ClassInstanceRef<Image> = jvm
+                        .invoke_static(
+                            "javax/microedition/lcdui/Image",
+                            "createImage",
+                            "(Ljavax/microedition/lcdui/Image;IIIII)Ljavax/microedition/lcdui/Image;",
+                            (image.clone(), x, 0, width, 2, transform),
+                        )
+                        .await?;
+                    let _: () = jvm
+                        .invoke_virtual(
+                            &region,
+                            "javax/microedition/lcdui/Image",
+                            "getRGB",
+                            "([IIIIIII)V",
+                            (output.clone(), 0, out_width, 0, 0, out_width, out_height),
+                        )
+                        .await?;
+                    let expected: Vec<i32> = positions
+                        .iter()
+                        .map(|&position| {
+                            if process_alpha {
+                                source[position]
+                            } else {
+                                source[position] | 0xff000000u32 as i32
+                            }
+                        })
+                        .collect();
+                    assert_eq!(jvm.load_array::<i32>(&output, 0, expected.len()).await?, expected);
+                }
+                for (width, transform) in [(2, 0), (1, 8)] {
+                    let result = jvm
+                        .invoke_static::<_, ClassInstanceRef<Image>>(
+                            "javax/microedition/lcdui/Image",
+                            "createImage",
+                            "(Ljavax/microedition/lcdui/Image;IIIII)Ljavax/microedition/lcdui/Image;",
+                            (image.clone(), 1, 0, width, 2, transform),
+                        )
+                        .await;
+                    let Err(JavaError::JavaException(exception)) = result else {
+                        panic!("invalid region or transform succeeded")
+                    };
+                    assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
+                }
+                jvm.store_array(&mut output, 0, [42i32; 4]).await?;
+                for (offset, scanlength, x, y, width, height, error) in [
+                    (0, 2, -1, 0, 1, 1, "java/lang/IllegalArgumentException"),
+                    (0, 2, 2, 0, 1, 1, "java/lang/IllegalArgumentException"),
+                    (0, 2, 0, 2, 1, 1, "java/lang/IllegalArgumentException"),
+                    (0, 1, 0, 0, 2, 1, "java/lang/IllegalArgumentException"),
+                    (0, -2, 0, 0, 2, 2, "java/lang/ArrayIndexOutOfBoundsException"),
+                    (1, 2, 0, 0, 2, 2, "java/lang/ArrayIndexOutOfBoundsException"),
+                ] {
+                    let result = jvm
+                        .invoke_virtual::<_, ()>(
+                            &image,
+                            "javax/microedition/lcdui/Image",
+                            "getRGB",
+                            "([IIIIIII)V",
+                            (output.clone(), offset, scanlength, x, y, width, height),
+                        )
+                        .await;
+                    let Err(JavaError::JavaException(exception)) = result else {
+                        panic!("invalid read succeeded")
+                    };
+                    assert!(jvm.is_instance(&*exception, error));
+                    assert_eq!(jvm.load_array::<i32>(&output, 0, 4).await?, [42; 4]);
+                }
+                let null: ClassInstanceRef<Array<i32>> = None.into();
+                let _: () = jvm
+                    .invoke_virtual(
+                        &image,
+                        "javax/microedition/lcdui/Image",
+                        "getRGB",
+                        "([IIIIIII)V",
+                        (null.clone(), -1, 0, 0, 0, 0, 2),
+                    )
+                    .await?;
+                let result = jvm
+                    .invoke_virtual::<_, ()>(
+                        &image,
+                        "javax/microedition/lcdui/Image",
+                        "getRGB",
+                        "([IIIIIII)V",
+                        (null, 0, 2, 0, 0, 2, 2),
+                    )
+                    .await;
+                let Err(JavaError::JavaException(exception)) = result else {
+                    panic!("null read succeeded")
+                };
+                assert!(jvm.is_instance(&*exception, "java/lang/NullPointerException"));
+                jvm.store_array(&mut pixels, 0, source).await?;
+            }
+            let garbage = jvm.instantiate_array("B", 4).await?;
+            let stream = jvm.new_class("java/io/ByteArrayInputStream", "([B)V", (garbage,)).await?;
+            let result = jvm
+                .invoke_static::<_, ClassInstanceRef<Image>>(
+                    "javax/microedition/lcdui/Image",
+                    "createImage",
+                    "(Ljava/io/InputStream;)Ljavax/microedition/lcdui/Image;",
+                    (stream,),
+                )
+                .await;
+            let Err(JavaError::JavaException(exception)) = result else {
+                panic!("undecodable stream succeeded")
+            };
+            assert!(jvm.is_instance(&*exception, "java/io/IOException"));
+            for (width, height, null, error) in [
+                (0, 2, false, "java/lang/IllegalArgumentException"),
+                (2, -1, false, "java/lang/IllegalArgumentException"),
+                (3, 2, false, "java/lang/ArrayIndexOutOfBoundsException"),
+                (2, 2, true, "java/lang/NullPointerException"),
+            ] {
+                let data: ClassInstanceRef<Array<i32>> = if null { None.into() } else { pixels.clone().into() };
+                let result = jvm
+                    .invoke_static::<_, ClassInstanceRef<Image>>(
+                        "javax/microedition/lcdui/Image",
+                        "createRGBImage",
+                        "([IIIZ)Ljavax/microedition/lcdui/Image;",
+                        (data, width, height, true),
+                    )
+                    .await;
+                let Err(JavaError::JavaException(exception)) = result else {
+                    panic!("invalid image creation succeeded")
+                };
+                assert!(jvm.is_instance(&*exception, error));
+            }
+            Ok(())
+        })
+    }
 
     #[test]
     fn image_can_be_constructed_without_pixel_data() -> wie_util::Result<()> {
@@ -731,6 +943,24 @@ mod tests {
         let colors = [T::to_color(pixels[1]), T::to_color(pixels[0])];
         buffer.put_pixels(0, 0, 2, &colors);
         assert_eq!(&*buffer.raw(), bytemuck::cast_slice(&[pixels[1], pixels[0]]));
+        // The drawn rows reach the pixel array once the buffer is dropped.
+        drop(buffer);
+        let (raw_buffer, width, height, _) = Image::pixel_array(jvm, &image).await?;
+        let mut buffer = JavaImageBuffer::<T>::new(raw_buffer, width, height);
+        let output = jvm.instantiate_array("I", 2).await?;
+        let _: () = jvm
+            .invoke_virtual(
+                &image,
+                "javax/microedition/lcdui/Image",
+                "getRGB",
+                "([IIIIIII)V",
+                (output.clone(), 0, 2, 0, 0, 2, 1),
+            )
+            .await?;
+        assert_eq!(
+            jvm.load_array::<i32>(&output, 0, 2).await?,
+            colors.map(|color| ArgbPixel::from_color(color) as i32)
+        );
 
         let color = Color {
             a: 255,

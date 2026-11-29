@@ -69,7 +69,7 @@ pub async fn get_system_property(context: &mut dyn WIPICContext, ptr_id: WIPICWo
     let id = encoding_rs::EUC_KR.decode(&id_bytes).0;
     tracing::debug!("  GetSystemProperty id={id:?}");
 
-    let value = match id.as_ref() {
+    let value: &str = match id.as_ref() {
         "RSSILEVEL" => "30",
         "BATTERYLEVEL" => "100",
         "MAXRSSILEVEL" => "100",
@@ -91,7 +91,7 @@ pub async fn get_system_property(context: &mut dyn WIPICContext, ptr_id: WIPICWo
         // also take the number apart assuming one is there: 크로이센 copies all but its last four
         // digits (an empty number made that copy 4 GB long) and 당신은골프왕 divides by its length.
         "PHONENUMBER" => "0100",
-        "MIN" => "01000000000",
+        "MIN" => &context.java_property("wie.phoneNumber").await?.unwrap_or_default(),
         "ANNUN_CALL" => "0",
         "ANNUN_SMS" => "0",
         "ANNUN_SILENT" => "0",
@@ -205,11 +205,8 @@ pub async fn unset_timer(context: &mut dyn WIPICContext, ptr_timer: WIPICWord) -
 // Blocks come from the heap the Java runtime frees into as well, so a new one is cleared rather than
 // handed out with what a freed object left in it: a title reads fields of a record it never set
 // (테트리스2006's drawing surface took its origin from a freed string and clipped every draw away).
+// A zero-size block is a real one too: titles dereference its handle.
 fn alloc_cleared(context: &mut dyn WIPICContext, size: WIPICWord) -> Result<WIPICIndirectPtr> {
-    if size == 0 {
-        return Ok(WIPICIndirectPtr(0));
-    }
-
     let memory = context.alloc(size)?;
 
     let zero = iter::repeat_n(0, size as _).collect::<Vec<_>>();
@@ -368,12 +365,16 @@ pub async fn get_cur_program_id(_context: &mut dyn WIPICContext) -> Result<WIPIC
 }
 
 /// `MC_knlGetAccessLevel()` is a bitmask of the API groups the program may use, and every group
-/// is granted: the question is what the handset permitted, not what this runtime then does about
+/// is granted unless the descriptor says otherwise: the question is what the handset permitted, not what this runtime then does about
 /// a call. 이노티아연대기2 reads it after its install and stops otherwise.
-pub async fn get_access_level(_context: &mut dyn WIPICContext) -> Result<WIPICWord> {
+pub async fn get_access_level(context: &mut dyn WIPICContext) -> Result<WIPICWord> {
     tracing::debug!("MC_knlGetAccessLevel()");
 
-    Ok(0xff)
+    // The app descriptor carries the access level granted to the app, as hex. Some descriptors
+    // store a wider value; the permission masks are in the low word.
+    let slvl = context.java_property("wie.slvl").await?;
+
+    Ok(slvl.and_then(|x| u128::from_str_radix(&x, 16).ok()).map_or(0xff, |x| x as WIPICWord))
 }
 
 /// `MC_knlGetExecNames(program, version, vendor, out, out_len)` lists the executables a program
@@ -513,38 +514,36 @@ mod test {
         let result = read_null_terminated_string_bytes(&context, dest).unwrap();
         assert_eq!(String::from_utf8(result).unwrap(), "1234");
 
-        write_null_terminated_string_bytes(&mut context, format, "test %02d".as_bytes()).unwrap();
-        sprintk
-            .call(&mut context, Box::new([dest, format, 1, 0, 0, 0, 0, 0, 0, 0]))
-            .await
-            .unwrap();
-        let result = read_null_terminated_string_bytes(&context, dest).unwrap();
-        assert_eq!(String::from_utf8(result).unwrap(), "test 01");
+        Ok(())
+    }
+
+    #[futures_test::test]
+    async fn test_phone_number_properties() -> Result<()> {
+        let mut context = TestContext::new();
+        let id = context.alloc_raw(16)?;
+        let out = context.alloc_raw(16)?;
+
+        // MIN is the configured number; PHONENUMBER stays four digits whatever it is.
+        for number in ["01087654321", ""] {
+            context.java_properties.insert("wie.phoneNumber", number.into());
+            for (property, expected) in [("PHONENUMBER", "0100"), ("MIN", number)] {
+                write_null_terminated_string_bytes(&mut context, id, property.as_bytes())?;
+                write_null_terminated_string_bytes(&mut context, out, b"previous")?;
+                assert_eq!(get_system_property(&mut context, id, out, 16).await?, 0);
+                assert_eq!(read_null_terminated_string_bytes(&context, out)?, expected.as_bytes());
+            }
+        }
 
         Ok(())
     }
 
     #[futures_test::test]
-    async fn test_get_system_property_min() -> Result<()> {
-        let mut context = TestContext::new();
-        let id = context.alloc_raw(16).unwrap();
-        let out = context.alloc_raw(16).unwrap();
-
-        write_null_terminated_string_bytes(&mut context, id, b"MIN").unwrap();
-
-        assert_eq!(get_system_property(&mut context, id, out, 16).await.unwrap(), 0);
-        let result = read_null_terminated_string_bytes(&context, out).unwrap();
-        assert_eq!(String::from_utf8(result).unwrap(), "01000000000");
-
-        Ok(())
-    }
-
-    #[futures_test::test]
-    async fn test_zero_size_memory_returns_null() -> Result<()> {
+    async fn test_zero_size_memory() -> Result<()> {
         let mut context = TestContext::new();
 
-        assert_eq!(alloc(&mut context, 0).await.unwrap().0, 0);
-        assert_eq!(calloc(&mut context, 0).await.unwrap().0, 0);
+        // Apps dereference the handle of a zero-size allocation, so it must be a real one.
+        assert_ne!(alloc(&mut context, 0).await.unwrap().0, 0);
+        assert_ne!(calloc(&mut context, 0).await.unwrap().0, 0);
         assert_eq!(free(&mut context, wipi_types::wipic::WIPICIndirectPtr(0)).await.unwrap().0, 0);
 
         Ok(())

@@ -10,7 +10,7 @@ pub(crate) use self::method::JavaMethod;
 mod value;
 mod vtable;
 
-use alloc::{boxed::Box, format, string::String};
+use alloc::{boxed::Box, format, string::String, vec::Vec};
 
 use jvm::{ClassDefinition, ClassInstance, JavaError, Jvm, Method};
 
@@ -40,12 +40,15 @@ type LgtJvmWord = u32;
 pub struct LgtJvmSupport;
 
 impl LgtJvmSupport {
-    pub async fn init(core: &mut ArmCore, system: &System, jar_name: Option<&str>) -> Result<Jvm> {
+    pub async fn init(core: &mut ArmCore, system: &System, jar_name: Option<&str>, properties: &[(&str, &str)]) -> Result<Jvm> {
         let protos = [get_midp_protos().into(), get_wipi_java_protos().into()];
         let implementation = LgtJvmImplementation::new(core)?;
         // The handset's Class.getResourceAsStream returns a DataInputStream, and titles dispatch
         // DataInputStream methods (readUTF, slot 32) on it without wrapping (LGT 슈퍼액션히어로).
-        let properties = [("rustjava.resource_stream_wrapper", "java/io/DataInputStream")];
+        let properties = [("rustjava.resource_stream_wrapper", "java/io/DataInputStream")]
+            .into_iter()
+            .chain(properties.iter().copied())
+            .collect::<Vec<_>>();
         let jvm = JvmSupport::new_jvm(system, jar_name, Box::new(protos), &properties, implementation.clone()).await?;
 
         let class = match implementation
@@ -363,11 +366,7 @@ mod tests {
     }
 
     async fn init_jvm(system: &System) -> Result<(Jvm, ArmCore, LgtJvmImplementation)> {
-        let mut core = ArmCore::new(wie_backend::Options {
-            enable_gdbserver: false,
-            aot: None,
-            profile: None,
-        })?;
+        let mut core = ArmCore::new(wie_backend::Options::default())?;
         Allocator::init(&mut core)?;
 
         let mut context = core.save_context();
@@ -388,7 +387,7 @@ mod tests {
 
     #[test]
     fn test_native_jvm_runtime() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
         let system_clone = system.clone();
@@ -398,7 +397,7 @@ mod tests {
 
             let first = JavaLangString::from_rust_string(&jvm, "lgt").await.unwrap();
             let second = JavaLangString::from_rust_string(&jvm, "-native").await.unwrap();
-            let combined = jvm
+            let combined: ClassInstanceRef<String> = jvm
                 .invoke_virtual(
                     &first,
                     "java/lang/String",
@@ -929,17 +928,6 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(own1, 0x7654_3210);
-            // several fields are read in one search of the class: out of table order, one of them the parent's
-            let [own1, inherited, own0] = jvm
-                .get_fields(
-                    &field_child_instance,
-                    "net/wie/test/FieldChild",
-                    [("own1", "I"), ("f5", "Ljava/lang/Object;"), ("own0", "I")],
-                )
-                .await
-                .unwrap();
-            assert_eq!((i32::from(own1), i32::from(own0)), (0x7654_3210, 0x1234_5678));
-            assert!(Option::<Box<dyn ClassInstance>>::from(inherited).is_none());
 
             done_clone.store(true, Ordering::Relaxed);
             Ok(())
@@ -954,7 +942,7 @@ mod tests {
 
     #[test]
     fn test_generated_jlet_wrapper_overrides_use_confirmed_indices() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
         let system_clone = system.clone();
@@ -1042,7 +1030,7 @@ mod tests {
 
     #[test]
     fn generated_class_exposes_compiler_vtable_methods_to_jvm() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
         let system_clone = system.clone();

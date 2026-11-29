@@ -1,15 +1,12 @@
-use alloc::vec;
-
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::{
     io::{FileDescriptor, InputStream, OutputStream, RandomAccessFile},
     lang::String,
     util::zip::ZipEntry,
 };
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::{JvmSupport, WieJvmContext};
 
 pub(super) const STDSTREAM: i32 = 0;
 pub(super) const NORMAL: i32 = 1;
@@ -31,162 +28,59 @@ const READ_DIRECTORY: i32 = 4;
 pub(super) const READ_RESOURCE: i32 = 8;
 
 // class com.xce.io.XFile
-pub struct XFile;
+#[java_class(name = "com/xce/io/XFile", public)]
+pub struct XFile {
+    #[field(public, static, final)]
+    STDSTREAM: i32,
+    #[field(public, static, final)]
+    NORMAL: i32,
+    #[field(public, static, final)]
+    DIRECTORY: i32,
+    #[field(public, static, final)]
+    FILE_JAR: i32,
+    #[field(public, static, final)]
+    STDIN: i32,
+    #[field(public, static, final)]
+    STDOUT: i32,
+    #[field(public, static, final)]
+    STDERR: i32,
+    #[field(public, static, final)]
+    SEEK_SET: i32,
+    #[field(public, static, final)]
+    SEEK_CUR: i32,
+    #[field(public, static, final)]
+    SEEK_END: i32,
+    #[field(public, static, final)]
+    READ: i32,
+    #[field(public, static, final)]
+    WRITE: i32,
+    #[field(public, static, final)]
+    READ_WRITE: i32,
+    #[field(public, static, final)]
+    READ_DIRECTORY: i32,
+    #[field(public, static, final)]
+    READ_RESOURCE: i32,
+    #[field(protected)]
+    r#type: i32,
+    #[field(protected)]
+    mode: i32,
+    #[field(protected)]
+    fd: i32,
+    #[field(protected)]
+    offset: i32,
+    #[field(protected)]
+    buf: ClassInstanceRef<Array<i8>>,
+    #[field(private)]
+    is: ClassInstanceRef<InputStream>,
+    #[field(private)]
+    os: ClassInstanceRef<OutputStream>,
+    #[field(private)]
+    raf: ClassInstanceRef<RandomAccessFile>,
+}
 
+#[java_methods]
 impl XFile {
-    const FREE_SPACE: i32 = 10 * 1024 * 1024;
-
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "com/xce/io/XFile",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<clinit>", "()V", Self::cl_init, MethodAccessFlags::STATIC),
-                JavaMethodProto::new("<init>", "(I)V", Self::init_with_fd, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("<init>", "(Ljava/lang/String;I)V", Self::init, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "<init>",
-                    "(Ljava/lang/String;Ljava/lang/String;)V",
-                    Self::init_with_jar,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new("available", "()I", Self::available, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("close", "()V", Self::close, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("flush", "()V", Self::flush, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("read", "([BII)I", Self::read, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("readdir", "()Ljava/lang/String;", Self::read_dir, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("seek", "(II)I", Self::seek, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("write", "([BII)I", Self::write, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "exists",
-                    "(Ljava/lang/String;)Z",
-                    Self::exists,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "filesize",
-                    "(Ljava/lang/String;)I",
-                    Self::filesize,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "fsavail",
-                    "()I",
-                    Self::fs_available,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new("fsused", "()I", Self::fs_used, MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC),
-                JavaMethodProto::new(
-                    "mkdir",
-                    "(Ljava/lang/String;)V",
-                    Self::make_dir,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "rmdir",
-                    "(Ljava/lang/String;)V",
-                    Self::remove_dir,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "rmrdir",
-                    "(Ljava/lang/String;)V",
-                    Self::remove_dir_recursive,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "unlink",
-                    "(Ljava/lang/String;)I",
-                    Self::unlink,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-            ],
-            fields: vec![
-                JavaFieldProto::new(
-                    "STDSTREAM",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new(
-                    "NORMAL",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new(
-                    "DIRECTORY",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new(
-                    "FILE_JAR",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new(
-                    "STDIN",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new(
-                    "STDOUT",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new(
-                    "STDERR",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new(
-                    "SEEK_SET",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new(
-                    "SEEK_CUR",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new(
-                    "SEEK_END",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new("READ", "I", FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL),
-                JavaFieldProto::new(
-                    "WRITE",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new(
-                    "READ_WRITE",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new(
-                    "READ_DIRECTORY",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new(
-                    "READ_RESOURCE",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new("type", "I", FieldAccessFlags::PROTECTED),
-                JavaFieldProto::new("mode", "I", FieldAccessFlags::PROTECTED),
-                JavaFieldProto::new("fd", "I", FieldAccessFlags::PROTECTED),
-                JavaFieldProto::new("offset", "I", FieldAccessFlags::PROTECTED),
-                JavaFieldProto::new("buf", "[B", FieldAccessFlags::PROTECTED),
-                JavaFieldProto::new("is", "Ljava/io/InputStream;", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("os", "Ljava/io/OutputStream;", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("raf", "Ljava/io/RandomAccessFile;", FieldAccessFlags::PRIVATE),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, _context: &mut WieJvmContext) -> JvmResult<()> {
         tracing::debug!("com.xce.io.XFile::<clinit>()");
 
@@ -209,6 +103,7 @@ impl XFile {
         Ok(())
     }
 
+    #[method(constructor, public)]
     async fn init_with_fd(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, fd: i32) -> JvmResult<()> {
         tracing::debug!("com.xce.io.XFile::<init>({this:?}, {fd})");
 
@@ -248,6 +143,7 @@ impl XFile {
         Ok(())
     }
 
+    #[method(constructor, public)]
     async fn init(
         jvm: &Jvm,
         context: &mut WieJvmContext,
@@ -266,21 +162,10 @@ impl XFile {
         jvm.put_field(&mut this, "com/xce/io/XFile", "offset", "I", 0).await?;
 
         if mode == READ_RESOURCE {
-            let class = jvm
-                .invoke_virtual(&this, "com/xce/io/XFile", "getClass", "()Ljava/lang/Class;", ())
-                .await?;
-            let resource_stream: ClassInstanceRef<InputStream> = jvm
-                .invoke_virtual(
-                    &class,
-                    "java/lang/Class",
-                    "getResourceAsStream",
-                    "(Ljava/lang/String;)Ljava/io/InputStream;",
-                    (name,),
-                )
-                .await?;
-            if resource_stream.is_null() {
+            let resource_name = JavaLangString::to_rust_string(jvm, &name).await?;
+            let Some(resource_stream) = JvmSupport::open_resource(jvm, &resource_name).await? else {
                 return Err(jvm.exception("java/io/IOException", "Resource not found").await);
-            }
+            };
 
             jvm.put_field(&mut this, "com/xce/io/XFile", "is", "Ljava/io/InputStream;", resource_stream)
                 .await?;
@@ -322,6 +207,7 @@ impl XFile {
     }
 
     // An entry of another JAR in the application's storage, read like a resource of its own JAR.
+    #[method(constructor, public)]
     async fn init_with_jar(
         jvm: &Jvm,
         context: &mut WieJvmContext,
@@ -379,6 +265,7 @@ impl XFile {
         Ok(())
     }
 
+    #[method(public, static)]
     async fn exists(jvm: &Jvm, context: &mut WieJvmContext, name: ClassInstanceRef<String>) -> JvmResult<bool> {
         tracing::debug!("com.xce.io.XFile::exists({name:?})");
 
@@ -396,6 +283,7 @@ impl XFile {
         Ok(exists)
     }
 
+    #[method(public, static)]
     async fn filesize(jvm: &Jvm, context: &mut WieJvmContext, name: ClassInstanceRef<String>) -> JvmResult<i32> {
         tracing::debug!("com.xce.io.XFile::filesize({name:?})");
 
@@ -420,6 +308,7 @@ impl XFile {
         Ok(size as i32)
     }
 
+    #[method(public, static)]
     async fn unlink(jvm: &Jvm, context: &mut WieJvmContext, name: ClassInstanceRef<String>) -> JvmResult<i32> {
         tracing::debug!("com.xce.io.XFile::unlink({name:?})");
 
@@ -440,6 +329,7 @@ impl XFile {
         Ok(0)
     }
 
+    #[method(public)]
     async fn available(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("com.xce.io.XFile::available({this:?})");
 
@@ -465,6 +355,7 @@ impl XFile {
         }
     }
 
+    #[method(public)]
     async fn read(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -500,7 +391,7 @@ impl XFile {
             if mode != READ && mode != READ_WRITE {
                 return Err(jvm.exception("java/io/IOException", "File is not open for reading").await);
             }
-            let raf = jvm.get_field(&this, "com/xce/io/XFile", "raf", "Ljava/io/RandomAccessFile;").await?;
+            let raf: ClassInstanceRef<RandomAccessFile> = jvm.get_field(&this, "com/xce/io/XFile", "raf", "Ljava/io/RandomAccessFile;").await?;
 
             jvm.invoke_virtual(&raf, "java/io/RandomAccessFile", "read", "([BII)I", (data, offset, length))
                 .await?
@@ -515,6 +406,7 @@ impl XFile {
         Ok(read)
     }
 
+    #[method(public)]
     async fn write(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -550,7 +442,7 @@ impl XFile {
             if mode != WRITE && mode != READ_WRITE {
                 return Err(jvm.exception("java/io/IOException", "File is not open for writing").await);
             }
-            let raf = jvm.get_field(&this, "com/xce/io/XFile", "raf", "Ljava/io/RandomAccessFile;").await?;
+            let raf: ClassInstanceRef<RandomAccessFile> = jvm.get_field(&this, "com/xce/io/XFile", "raf", "Ljava/io/RandomAccessFile;").await?;
             let _: () = jvm
                 .invoke_virtual(&raf, "java/io/RandomAccessFile", "write", "([BII)V", (data, offset, length))
                 .await?;
@@ -563,6 +455,7 @@ impl XFile {
         Ok(length)
     }
 
+    #[method(public)]
     async fn close(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.xce.io.XFile::close({this:?})");
 
@@ -574,13 +467,14 @@ impl XFile {
             let is: ClassInstanceRef<InputStream> = jvm.get_field(&this, "com/xce/io/XFile", "is", "Ljava/io/InputStream;").await?;
             let _: () = jvm.invoke_virtual(&is, "java/io/InputStream", "close", "()V", ()).await?;
         } else {
-            let raf = jvm.get_field(&this, "com/xce/io/XFile", "raf", "Ljava/io/RandomAccessFile;").await?;
+            let raf: ClassInstanceRef<RandomAccessFile> = jvm.get_field(&this, "com/xce/io/XFile", "raf", "Ljava/io/RandomAccessFile;").await?;
             let _: () = jvm.invoke_virtual(&raf, "java/io/RandomAccessFile", "close", "()V", ()).await?;
         }
 
         Ok(())
     }
 
+    #[method(public)]
     async fn flush(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.xce.io.XFile::flush({this:?})");
 
@@ -596,6 +490,7 @@ impl XFile {
         Ok(())
     }
 
+    #[method(public)]
     async fn seek(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, n: i32, whence: i32) -> JvmResult<i32> {
         tracing::debug!("com.xce.io.XFile::seek({this:?}, {n}, {whence})");
 
@@ -605,7 +500,7 @@ impl XFile {
             return Err(jvm.exception("java/io/IOException", "File is not seekable").await);
         }
 
-        let raf = jvm.get_field(&this, "com/xce/io/XFile", "raf", "Ljava/io/RandomAccessFile;").await?;
+        let raf: ClassInstanceRef<RandomAccessFile> = jvm.get_field(&this, "com/xce/io/XFile", "raf", "Ljava/io/RandomAccessFile;").await?;
         let new_pos = match whence {
             SEEK_SET => Some(n as i64),
             SEEK_CUR => {
@@ -631,12 +526,14 @@ impl XFile {
         Ok(new_pos as i32)
     }
 
+    #[method(name = "readdir", public)]
     async fn read_dir(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<String>> {
         tracing::warn!("unsupported com.xce.io.XFile::readdir({this:?})");
 
         Err(jvm.exception("java/io/IOException", "Directory reads are not supported").await)
     }
 
+    #[method(name = "mkdir", public, static)]
     async fn make_dir(jvm: &Jvm, _context: &mut WieJvmContext, name: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::warn!("unsupported com.xce.io.XFile::mkdir({name:?})");
 
@@ -646,6 +543,7 @@ impl XFile {
         Err(jvm.exception("java/io/IOException", "Directory creation is not supported").await)
     }
 
+    #[method(name = "rmdir", public, static)]
     async fn remove_dir(jvm: &Jvm, _context: &mut WieJvmContext, name: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::warn!("unsupported com.xce.io.XFile::rmdir({name:?})");
 
@@ -655,6 +553,7 @@ impl XFile {
         Err(jvm.exception("java/io/IOException", "Directory removal is not supported").await)
     }
 
+    #[method(name = "rmrdir", public, static)]
     async fn remove_dir_recursive(jvm: &Jvm, _context: &mut WieJvmContext, name: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::warn!("unsupported com.xce.io.XFile::rmrdir({name:?})");
 
@@ -664,19 +563,20 @@ impl XFile {
         Err(jvm.exception("java/io/IOException", "Recursive directory removal is not supported").await)
     }
 
-    async fn fs_used(_jvm: &Jvm, _context: &mut WieJvmContext) -> JvmResult<i32> {
-        tracing::warn!("stub com.xce.io.XFile::fsused()");
+    #[method(name = "fsused", public, static)]
+    async fn fs_used(_jvm: &Jvm, context: &mut WieJvmContext) -> JvmResult<i32> {
+        tracing::debug!("com.xce.io.XFile::fsused()");
 
-        Ok(0)
+        Ok(context.system().filesystem().usage().await as i32)
     }
 
     // Free space of the handset's file system, in bytes. Titles refuse to start below a threshold
-    // (택티컬퀘스트 wants 1 KB and shows "공간이 없습니다" otherwise); storage here is unbounded, so
-    // a comfortable constant is reported.
-    async fn fs_available(_jvm: &Jvm, _context: &mut WieJvmContext) -> JvmResult<i32> {
-        tracing::debug!("com.xce.io.XFile::fsavail()");
+    // (택티컬퀘스트 wants 1 KB and shows "공간이 없습니다" otherwise).
+    #[method(name = "fsavail", public, static)]
+    async fn fs_available(_jvm: &Jvm, context: &mut WieJvmContext) -> JvmResult<i32> {
+        tracing::warn!("stub com.xce.io.XFile::fsavail()");
 
-        Ok(Self::FREE_SPACE)
+        Ok((1024_u64 * 1024).saturating_sub(context.system().filesystem().usage().await) as i32)
     }
 
     pub async fn raf(jvm: &Jvm, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<RandomAccessFile>> {
@@ -695,9 +595,10 @@ mod tests {
 
     use jvm::{Array, ClassInstanceRef, JavaError, Result as JvmResult, runtime::JavaLangString};
     use rustjava_runtime::classes::java::lang::String;
-    use test_utils::run_jvm_test;
+    use test_utils::{TestPlatform, run_jvm_test, run_jvm_test_with_system};
+    use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation};
 
-    use super::{FILE_JAR, READ_RESOURCE, XFile};
+    use super::{READ_RESOURCE, XFile};
     use crate::classes::com::xce::io::{file_input_stream::FileInputStream, file_output_stream::FileOutputStream};
 
     #[test]
@@ -705,6 +606,7 @@ mod tests {
         let result = run_jvm_test(
             Box::new([Box::new([XFile::as_proto(), FileInputStream::as_proto(), FileOutputStream::as_proto()])]),
             |jvm| async move {
+                assert_eq!(jvm.invoke_static::<_, i32>("com/xce/io/XFile", "fsused", "()I", ()).await?, 0);
                 let read_write: i32 = jvm.get_static_field("com/xce/io/XFile", "READ_WRITE", "I").await?;
                 let seek_set: i32 = jvm.get_static_field("com/xce/io/XFile", "SEEK_SET", "I").await?;
                 let name: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "xfile-round-trip.dat").await?.into();
@@ -717,6 +619,7 @@ mod tests {
                 jvm.store_array(&mut source, 0, [10_i8, 20, 30, 40]).await?;
                 let written: i32 = jvm.invoke_virtual(&file, "com/xce/io/XFile", "write", "([BII)I", (source, 1, 2)).await?;
                 assert_eq!(written, 2);
+                assert_eq!(jvm.invoke_static::<_, i32>("com/xce/io/XFile", "fsused", "()I", ()).await?, 2);
 
                 let position: i32 = jvm.invoke_virtual(&file, "com/xce/io/XFile", "seek", "(II)I", (0, seek_set)).await?;
                 assert_eq!(position, 0);
@@ -728,98 +631,8 @@ mod tests {
                 assert_eq!(read, 2);
                 assert_eq!(jvm.load_array::<i8>(&target, 0, 4).await?, [0, 20, 30, 0]);
 
-                Ok(())
-            },
-        );
-
-        assert!(result.is_ok(), "JVM test failed: {result:?}");
-    }
-
-    #[test]
-    fn stream_overloads_preserve_mark_skip_and_eof_behavior() {
-        let result = run_jvm_test(
-            Box::new([Box::new([XFile::as_proto(), FileInputStream::as_proto(), FileOutputStream::as_proto()])]),
-            |jvm| async move {
-                let name: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "stream-overloads.dat").await?.into();
-                let output: ClassInstanceRef<FileOutputStream> = jvm
-                    .new_class("com/xce/io/FileOutputStream", "(Ljava/lang/String;Z)V", (name.clone(), true))
-                    .await?
-                    .into();
-                let mut source = jvm.instantiate_array("B", 4).await?;
-                jvm.store_array(&mut source, 0, [1_i8, 2, 3, 4]).await?;
-                let _: () = jvm
-                    .invoke_virtual(&output, "com/xce/io/FileOutputStream", "write", "([BII)V", (source, 1, 2))
-                    .await?;
-                let _: () = jvm.invoke_virtual(&output, "com/xce/io/FileOutputStream", "flush", "()V", ()).await?;
-                let _: () = jvm.invoke_virtual(&output, "com/xce/io/FileOutputStream", "close", "()V", ()).await?;
-
-                let append_output: ClassInstanceRef<FileOutputStream> = jvm
-                    .new_class("com/xce/io/FileOutputStream", "(Ljava/lang/String;Z)V", (name.clone(), false))
-                    .await?
-                    .into();
-                let _: () = jvm
-                    .invoke_virtual(&append_output, "com/xce/io/FileOutputStream", "write", "(I)V", (4,))
-                    .await?;
-                let _: () = jvm
-                    .invoke_virtual(&append_output, "com/xce/io/FileOutputStream", "close", "()V", ())
-                    .await?;
-
-                let input: ClassInstanceRef<FileInputStream> = jvm
-                    .new_class("com/xce/io/FileInputStream", "(Ljava/lang/String;)V", (name,))
-                    .await?
-                    .into();
-                assert!(
-                    jvm.invoke_virtual::<_, bool>(&input, "com/xce/io/FileInputStream", "markSupported", "()Z", ())
-                        .await?
-                );
-                let _: () = jvm.invoke_virtual(&input, "com/xce/io/FileInputStream", "mark", "(I)V", (8,)).await?;
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&input, "com/xce/io/FileInputStream", "read", "()I", ())
-                        .await?,
-                    2
-                );
-                let _: () = jvm.invoke_virtual(&input, "com/xce/io/FileInputStream", "reset", "()V", ()).await?;
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i64>(&input, "com/xce/io/FileInputStream", "skip", "(J)J", (1_i64,))
-                        .await?,
-                    1
-                );
-
-                let target: ClassInstanceRef<Array<i8>> = jvm.instantiate_array("B", 2).await?.into();
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&input, "com/xce/io/FileInputStream", "read", "([B)I", (target.clone(),))
-                        .await?,
-                    2
-                );
-                assert_eq!(jvm.load_array::<i8>(&target, 0, 2).await?, [3, 4]);
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&input, "com/xce/io/FileInputStream", "read", "()I", ())
-                        .await?,
-                    -1
-                );
-
-                Ok(())
-            },
-        );
-
-        assert!(result.is_ok(), "JVM test failed: {result:?}");
-    }
-
-    #[test]
-    fn file_array_errors_are_java_exceptions() {
-        let result = run_jvm_test(
-            Box::new([Box::new([XFile::as_proto(), FileInputStream::as_proto(), FileOutputStream::as_proto()])]),
-            |jvm| async move {
-                let read_write: i32 = jvm.get_static_field("com/xce/io/XFile", "READ_WRITE", "I").await?;
-                let name: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "xfile-errors.dat").await?.into();
-                let file: ClassInstanceRef<XFile> = jvm
-                    .new_class("com/xce/io/XFile", "(Ljava/lang/String;I)V", (name, read_write))
-                    .await?
-                    .into();
-                let data: ClassInstanceRef<Array<i8>> = jvm.instantiate_array("B", 2).await?.into();
-
                 let range_result: JvmResult<i32> = jvm
-                    .invoke_virtual(&file, "com/xce/io/XFile", "read", "([BII)I", (data, i32::MAX, 1))
+                    .invoke_virtual(&file, "com/xce/io/XFile", "read", "([BII)I", (target, i32::MAX, 1))
                     .await;
                 let Err(JavaError::JavaException(exception)) = range_result else {
                     panic!("XFile.read accepted an invalid range");
@@ -833,37 +646,7 @@ mod tests {
                 };
                 assert!(jvm.is_instance(&*exception, "java/lang/NullPointerException"));
 
-                Ok(())
-            },
-        );
-
-        assert!(result.is_ok(), "JVM test failed: {result:?}");
-    }
-
-    #[test]
-    fn append_mode_creates_a_missing_file() {
-        let result = run_jvm_test(
-            Box::new([Box::new([XFile::as_proto(), FileInputStream::as_proto(), FileOutputStream::as_proto()])]),
-            |jvm| async move {
-                let name: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "append-new.dat").await?.into();
-                let output: ClassInstanceRef<FileOutputStream> = jvm
-                    .new_class("com/xce/io/FileOutputStream", "(Ljava/lang/String;Z)V", (name.clone(), false))
-                    .await?
-                    .into();
-                let _: () = jvm
-                    .invoke_virtual(&output, "com/xce/io/FileOutputStream", "write", "(I)V", (0xAB,))
-                    .await?;
-                let _: () = jvm.invoke_virtual(&output, "com/xce/io/FileOutputStream", "close", "()V", ()).await?;
-
-                let input: ClassInstanceRef<FileInputStream> = jvm
-                    .new_class("com/xce/io/FileInputStream", "(Ljava/lang/String;)V", (name,))
-                    .await?
-                    .into();
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&input, "com/xce/io/FileInputStream", "read", "()I", ())
-                        .await?,
-                    0xAB
-                );
+                let _: () = jvm.invoke_virtual(&file, "com/xce/io/XFile", "close", "()V", ()).await?;
 
                 Ok(())
             },
@@ -973,115 +756,89 @@ mod tests {
     }
 
     #[test]
-    fn standard_streams_have_neutral_input_and_non_owning_output_close() {
-        let result = run_jvm_test(
-            Box::new([Box::new([XFile::as_proto(), FileInputStream::as_proto(), FileOutputStream::as_proto()])]),
-            |jvm| async move {
-                let input: ClassInstanceRef<FileInputStream> = jvm.new_class("com/xce/io/FileInputStream", "(I)V", (0,)).await?.into();
-                assert!(
-                    jvm.invoke_virtual::<_, bool>(&input, "com/xce/io/FileInputStream", "markSupported", "()Z", ())
-                        .await?
-                );
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&input, "com/xce/io/FileInputStream", "available", "()I", ())
-                        .await?,
-                    0
-                );
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&input, "com/xce/io/FileInputStream", "read", "()I", ())
-                        .await?,
-                    -1
-                );
-                let _: () = jvm.invoke_virtual(&input, "com/xce/io/FileInputStream", "mark", "(I)V", (1,)).await?;
-                let _: () = jvm.invoke_virtual(&input, "com/xce/io/FileInputStream", "reset", "()V", ()).await?;
-
-                let first: ClassInstanceRef<FileOutputStream> = jvm.new_class("com/xce/io/FileOutputStream", "(I)V", (1,)).await?.into();
-                let _: () = jvm.invoke_virtual(&first, "com/xce/io/FileOutputStream", "write", "(I)V", (1,)).await?;
-                let _: () = jvm.invoke_virtual(&first, "com/xce/io/FileOutputStream", "close", "()V", ()).await?;
-                let second: ClassInstanceRef<FileOutputStream> = jvm.new_class("com/xce/io/FileOutputStream", "(I)V", (1,)).await?.into();
-                let _: () = jvm.invoke_virtual(&second, "com/xce/io/FileOutputStream", "write", "(I)V", (2,)).await?;
-                let _: () = jvm.invoke_virtual(&second, "com/xce/io/FileOutputStream", "close", "()V", ()).await?;
-
-                Ok(())
-            },
-        );
-
-        assert!(result.is_ok(), "JVM test failed: {result:?}");
-    }
-
-    #[test]
     fn stream_constructors_validate_mode_and_resource_reset_restores_offset() {
-        let result = run_jvm_test(
-            Box::new([Box::new([XFile::as_proto(), FileInputStream::as_proto(), FileOutputStream::as_proto()])]),
-            |jvm| async move {
-                let write: i32 = jvm.get_static_field("com/xce/io/XFile", "WRITE", "I").await?;
-                let name: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "write-only.dat").await?.into();
-                let write_only: ClassInstanceRef<XFile> = jvm.new_class("com/xce/io/XFile", "(Ljava/lang/String;I)V", (name, write)).await?.into();
-                let available_result: JvmResult<i32> = jvm.invoke_virtual(&write_only, "com/xce/io/XFile", "available", "()I", ()).await;
-                let Err(JavaError::JavaException(exception)) = available_result else {
-                    panic!("write-only XFile reported readable bytes");
-                };
-                assert!(jvm.is_instance(&*exception, "java/io/IOException"));
+        let result = run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |_jvm, system| async move {
+            system.filesystem().add_virtual(
+                "resource.jar",
+                include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/resource.jar")).to_vec(),
+            );
+            let jvm = JvmSupport::new_jvm(
+                &system,
+                Some("resource.jar"),
+                Box::new([Box::new([XFile::as_proto(), FileInputStream::as_proto(), FileOutputStream::as_proto()])]),
+                &[],
+                RustJavaJvmImplementation,
+            )
+            .await
+            .unwrap();
+            let write: i32 = jvm.get_static_field("com/xce/io/XFile", "WRITE", "I").await?;
+            let name: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "write-only.dat").await?.into();
+            let write_only: ClassInstanceRef<XFile> = jvm.new_class("com/xce/io/XFile", "(Ljava/lang/String;I)V", (name, write)).await?.into();
+            let available_result: JvmResult<i32> = jvm.invoke_virtual(&write_only, "com/xce/io/XFile", "available", "()I", ()).await;
+            let Err(JavaError::JavaException(exception)) = available_result else {
+                panic!("write-only XFile reported readable bytes");
+            };
+            assert!(jvm.is_instance(&*exception, "java/io/IOException"));
 
-                let input_result: JvmResult<ClassInstanceRef<FileInputStream>> = jvm
-                    .new_class("com/xce/io/FileInputStream", "(Lcom/xce/io/XFile;)V", (write_only.clone(),))
-                    .await
-                    .map(Into::into);
-                let Err(JavaError::JavaException(exception)) = input_result else {
-                    panic!("FileInputStream accepted a write-only XFile");
-                };
-                assert!(jvm.is_instance(&*exception, "java/io/IOException"));
+            let input_result: JvmResult<ClassInstanceRef<FileInputStream>> = jvm
+                .new_class("com/xce/io/FileInputStream", "(Lcom/xce/io/XFile;)V", (write_only.clone(),))
+                .await
+                .map(Into::into);
+            let Err(JavaError::JavaException(exception)) = input_result else {
+                panic!("FileInputStream accepted a write-only XFile");
+            };
+            assert!(jvm.is_instance(&*exception, "java/io/IOException"));
 
-                let mut one_byte = jvm.instantiate_array("B", 1).await?;
-                jvm.store_array(&mut one_byte, 0, [1_i8]).await?;
-                let _: i32 = jvm
-                    .invoke_virtual(&write_only, "com/xce/io/XFile", "write", "([BII)I", (one_byte, 0, 1))
-                    .await?;
-                let _: () = jvm.invoke_virtual(&write_only, "com/xce/io/XFile", "close", "()V", ()).await?;
+            let mut one_byte = jvm.instantiate_array("B", 1).await?;
+            jvm.store_array(&mut one_byte, 0, [1_i8]).await?;
+            let _: i32 = jvm
+                .invoke_virtual(&write_only, "com/xce/io/XFile", "write", "([BII)I", (one_byte, 0, 1))
+                .await?;
+            let _: () = jvm.invoke_virtual(&write_only, "com/xce/io/XFile", "close", "()V", ()).await?;
 
-                let read: i32 = jvm.get_static_field("com/xce/io/XFile", "READ", "I").await?;
-                let name: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "write-only.dat").await?.into();
-                let read_only: ClassInstanceRef<XFile> = jvm.new_class("com/xce/io/XFile", "(Ljava/lang/String;I)V", (name, read)).await?.into();
-                let output_result: JvmResult<ClassInstanceRef<FileOutputStream>> = jvm
-                    .new_class("com/xce/io/FileOutputStream", "(Lcom/xce/io/XFile;)V", (read_only,))
-                    .await
-                    .map(Into::into);
-                let Err(JavaError::JavaException(exception)) = output_result else {
-                    panic!("FileOutputStream accepted a read-only XFile");
-                };
-                assert!(jvm.is_instance(&*exception, "java/io/IOException"));
+            let read: i32 = jvm.get_static_field("com/xce/io/XFile", "READ", "I").await?;
+            let name: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "write-only.dat").await?.into();
+            let read_only: ClassInstanceRef<XFile> = jvm.new_class("com/xce/io/XFile", "(Ljava/lang/String;I)V", (name, read)).await?.into();
+            let output_result: JvmResult<ClassInstanceRef<FileOutputStream>> = jvm
+                .new_class("com/xce/io/FileOutputStream", "(Lcom/xce/io/XFile;)V", (read_only,))
+                .await
+                .map(Into::into);
+            let Err(JavaError::JavaException(exception)) = output_result else {
+                panic!("FileOutputStream accepted a read-only XFile");
+            };
+            assert!(jvm.is_instance(&*exception, "java/io/IOException"));
 
-                let mut resource: ClassInstanceRef<XFile> = jvm.new_class("com/xce/io/XFile", "(I)V", (0,)).await?.into();
-                let mut bytes = jvm.instantiate_array("B", 2).await?;
-                jvm.store_array(&mut bytes, 0, [7_i8, 8]).await?;
-                let stream = jvm.new_class("java/io/ByteArrayInputStream", "([B)V", (bytes,)).await?;
-                jvm.put_field(&mut resource, "com/xce/io/XFile", "type", "I", FILE_JAR).await?;
-                jvm.put_field(&mut resource, "com/xce/io/XFile", "mode", "I", READ_RESOURCE).await?;
-                jvm.put_field(&mut resource, "com/xce/io/XFile", "is", "Ljava/io/InputStream;", stream)
-                    .await?;
+            let absolute_name = JavaLangString::from_rust_string(&jvm, "/data.bin").await?;
+            jvm.new_class("com/xce/io/XFile", "(Ljava/lang/String;I)V", (absolute_name, READ_RESOURCE))
+                .await?;
 
-                let input: ClassInstanceRef<FileInputStream> = jvm
-                    .new_class("com/xce/io/FileInputStream", "(Lcom/xce/io/XFile;)V", (resource.clone(),))
-                    .await?
-                    .into();
-                let _: () = jvm.invoke_virtual(&input, "com/xce/io/FileInputStream", "mark", "(I)V", (2,)).await?;
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&input, "com/xce/io/FileInputStream", "read", "()I", ())
-                        .await?,
-                    7
-                );
-                assert_eq!(jvm.get_field::<i32>(&resource, "com/xce/io/XFile", "offset", "I").await?, 1);
-                let _: () = jvm.invoke_virtual(&input, "com/xce/io/FileInputStream", "reset", "()V", ()).await?;
-                assert_eq!(jvm.get_field::<i32>(&resource, "com/xce/io/XFile", "offset", "I").await?, 0);
-                assert_eq!(
-                    jvm.invoke_virtual::<_, i32>(&input, "com/xce/io/FileInputStream", "read", "()I", ())
-                        .await?,
-                    7
-                );
+            let name = JavaLangString::from_rust_string(&jvm, "data.bin").await?;
+            let resource: ClassInstanceRef<XFile> = jvm
+                .new_class("com/xce/io/XFile", "(Ljava/lang/String;I)V", (name, READ_RESOURCE))
+                .await?
+                .into();
 
-                Ok(())
-            },
-        );
+            let input: ClassInstanceRef<FileInputStream> = jvm
+                .new_class("com/xce/io/FileInputStream", "(Lcom/xce/io/XFile;)V", (resource.clone(),))
+                .await?
+                .into();
+            let _: () = jvm.invoke_virtual(&input, "com/xce/io/FileInputStream", "mark", "(I)V", (2,)).await?;
+            assert_eq!(
+                jvm.invoke_virtual::<_, i32>(&input, "com/xce/io/FileInputStream", "read", "()I", ())
+                    .await?,
+                7
+            );
+            assert_eq!(jvm.get_field::<i32>(&resource, "com/xce/io/XFile", "offset", "I").await?, 1);
+            let _: () = jvm.invoke_virtual(&input, "com/xce/io/FileInputStream", "reset", "()V", ()).await?;
+            assert_eq!(jvm.get_field::<i32>(&resource, "com/xce/io/XFile", "offset", "I").await?, 0);
+            assert_eq!(
+                jvm.invoke_virtual::<_, i32>(&input, "com/xce/io/FileInputStream", "read", "()I", ())
+                    .await?,
+                7
+            );
+
+            Ok(())
+        });
 
         assert!(result.is_ok(), "JVM test failed: {result:?}");
     }

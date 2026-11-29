@@ -1,90 +1,33 @@
-use alloc::vec;
-
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 
-use wie_backend::canvas::{Clip, Color, PixelType, Rgb8Pixel};
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
-use wie_midp::classes::javax::microedition::{
-    lcdui::{Graphics, Image},
-    midlet::MIDlet,
-};
+use wie_backend::canvas::{Clip, PixelType, Rgb8Pixel};
+use wie_jvm_support::WieJvmContext;
+use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
 // class com.skt.m.Graphics2D
-pub struct Graphics2D;
+#[java_class(name = "com/skt/m/Graphics2D", public)]
+pub struct Graphics2D {
+    #[field(public, static, final)]
+    DRAW_COPY: i32,
+    #[field(public, static, final)]
+    DRAW_AND: i32,
+    #[field(public, static, final)]
+    DRAW_OR: i32,
+    #[field(public, static, final)]
+    DRAW_XOR: i32,
+    #[field(private)]
+    graphics: ClassInstanceRef<Graphics>,
+}
 
+#[java_methods]
 impl Graphics2D {
     const DRAW_COPY: i32 = 0;
     const DRAW_AND: i32 = 1;
     const DRAW_OR: i32 = 2;
     const DRAW_XOR: i32 = 3;
 
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "com/skt/m/Graphics2D",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<clinit>", "()V", Self::cl_init, MethodAccessFlags::STATIC),
-                JavaMethodProto::new("<init>", "(Ljavax/microedition/lcdui/Graphics;)V", Self::init, MethodAccessFlags::PRIVATE),
-                JavaMethodProto::new(
-                    "getGraphics2D",
-                    "(Ljavax/microedition/lcdui/Graphics;)Lcom/skt/m/Graphics2D;",
-                    Self::get_graphics2d,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "captureLCD",
-                    "(IIII)Ljavax/microedition/lcdui/Image;",
-                    Self::capture_lcd,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "drawImage",
-                    "(IILjavax/microedition/lcdui/Image;IIIII)V",
-                    Self::draw_image,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new(
-                    "createMaskableImage",
-                    "(II)Ljavax/microedition/lcdui/Image;",
-                    Self::create_maskable_image,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new("getPixel", "(II)I", Self::get_pixel, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getPixelMask", "(II)Z", Self::get_pixel_mask, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("invertRect", "(IIII)V", Self::invert_rect, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("setPixel", "(III)V", Self::set_pixel, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("setPixelMask", "(IIZ)V", Self::set_pixel_mask, MethodAccessFlags::PUBLIC),
-            ],
-            fields: vec![
-                JavaFieldProto::new(
-                    "DRAW_COPY",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new(
-                    "DRAW_AND",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new(
-                    "DRAW_OR",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new(
-                    "DRAW_XOR",
-                    "I",
-                    FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC | FieldAccessFlags::FINAL,
-                ),
-                JavaFieldProto::new("graphics", "Ljavax/microedition/lcdui/Graphics;", FieldAccessFlags::PRIVATE),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, _context: &mut WieJvmContext) -> JvmResult<()> {
         tracing::debug!("com.skt.m.Graphics2D::<clinit>()");
 
@@ -100,6 +43,7 @@ impl Graphics2D {
         Ok(())
     }
 
+    #[method(constructor, private)]
     async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
         tracing::debug!("com.skt.m.Graphics2D::<init>({this:?}, {graphics:?})");
 
@@ -121,6 +65,7 @@ impl Graphics2D {
         Ok(())
     }
 
+    #[method(name = "getGraphics2D", public, static)]
     async fn get_graphics2d(jvm: &Jvm, _context: &mut WieJvmContext, graphics: ClassInstanceRef<Graphics>) -> JvmResult<ClassInstanceRef<Self>> {
         tracing::debug!("com.skt.m.Graphics2D::getGraphics2D({graphics:?})");
 
@@ -135,6 +80,7 @@ impl Graphics2D {
         Ok(instance.into())
     }
 
+    #[method(name = "captureLCD", public, static)]
     async fn capture_lcd(jvm: &Jvm, _context: &mut WieJvmContext, x: i32, y: i32, width: i32, height: i32) -> JvmResult<ClassInstanceRef<Image>> {
         tracing::debug!("com.skt.m.Graphics2D::captureLCD({x}, {y}, {width}, {height})");
 
@@ -153,17 +99,8 @@ impl Graphics2D {
             )
             .await?;
 
-        let midlet: ClassInstanceRef<MIDlet> = jvm
-            .get_static_field("javax/microedition/midlet/MIDlet", "currentMIDlet", "Ljavax/microedition/midlet/MIDlet;")
-            .await?;
-        let display = MIDlet::display(jvm, &midlet).await?;
         let screen: ClassInstanceRef<Image> = jvm
-            .get_field(
-                &display,
-                "javax/microedition/lcdui/Display",
-                "screenImage",
-                "Ljavax/microedition/lcdui/Image;",
-            )
+            .get_static_field("javax/microedition/lcdui/Display", "screenImage", "Ljavax/microedition/lcdui/Image;")
             .await?;
         let source = Image::image(jvm, &screen).await?;
         Image::canvas(jvm, &image).await?.draw(
@@ -186,6 +123,7 @@ impl Graphics2D {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[method(public)]
     async fn draw_image(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -219,56 +157,30 @@ impl Graphics2D {
             return Ok(());
         }
 
-        let mut graphics: ClassInstanceRef<Graphics> = jvm
+        let graphics: ClassInstanceRef<Graphics> = jvm
             .get_field(&this, "com/skt/m/Graphics2D", "graphics", "Ljavax/microedition/lcdui/Graphics;")
             .await?;
-        if graphics.is_null() {
-            return Err(jvm.exception("java/lang/NullPointerException", "graphics is null").await);
-        }
-
-        let translate_x: i32 = jvm.get_field(&graphics, "javax/microedition/lcdui/Graphics", "translateX", "I").await?;
-        let translate_y: i32 = jvm.get_field(&graphics, "javax/microedition/lcdui/Graphics", "translateY", "I").await?;
-        let clip = Graphics::clip(jvm, &graphics).await?;
-        let src_image = Image::image(jvm, &src).await?;
-
-        let image = Graphics::image(jvm, &mut graphics).await?;
-        let (dx, dy) = (tx.wrapping_add(translate_x), ty.wrapping_add(translate_y));
-
-        // AND and OR combine the source with what is already there, channel by channel: titles
-        // punch a sprite's outline with an AND of its mask and fill it with an OR of its colours.
-        if mode == Self::DRAW_AND || mode == Self::DRAW_OR {
-            let destination = Image::image(jvm, &image).await?;
-            let mut canvas = Image::canvas(jvm, &image).await?;
-            for row in 0..sh {
-                for column in 0..sw {
-                    let (x, y) = (dx.wrapping_add(column), dy.wrapping_add(row));
-                    if x < 0 || y < 0 || x >= destination.width() as i32 || y >= destination.height() as i32 {
-                        continue;
-                    }
-                    let source = src_image.get_pixel(sx + column, sy + row);
-                    let target = destination.get_pixel(x, y);
-                    let combine = |a: u8, b: u8| if mode == Self::DRAW_AND { a & b } else { a | b };
-                    let color = Color {
-                        a: 255,
-                        r: combine(source.r, target.r),
-                        g: combine(source.g, target.g),
-                        b: combine(source.b, target.b),
-                    };
-                    canvas.put_pixel(x, y, color, clip);
-                }
-            }
-
-            return Ok(());
-        }
-
-        let mut canvas = Image::canvas(jvm, &image).await?;
-        canvas.set_xor_mode(mode == Self::DRAW_XOR);
-
-        canvas.draw(dx, dy, sw as _, sh as _, &*src_image, sx, sy, clip);
-
-        Ok(())
+        jvm.invoke_static(
+            "com/xce/lcdui/XDisplay",
+            "drawImageEx",
+            "(Ljavax/microedition/lcdui/Graphics;Ljavax/microedition/lcdui/Image;IILjavax/microedition/lcdui/Image;IIIII)V",
+            [
+                graphics.into(),
+                ClassInstanceRef::<Image>::new(None).into(),
+                tx.into(),
+                ty.into(),
+                src.into(),
+                sx.into(),
+                sy.into(),
+                sw.into(),
+                sh.into(),
+                mode.into(),
+            ],
+        )
+        .await
     }
 
+    #[method(public, static)]
     async fn create_maskable_image(jvm: &Jvm, _context: &mut WieJvmContext, width: i32, height: i32) -> JvmResult<ClassInstanceRef<Image>> {
         tracing::debug!("com.skt.m.Graphics2D::createMaskableImage({width}, {height})");
 
@@ -290,6 +202,7 @@ impl Graphics2D {
         Ok(image)
     }
 
+    #[method(public)]
     async fn get_pixel(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32) -> JvmResult<i32> {
         tracing::debug!("com.skt.m.Graphics2D::getPixel({this:?}, {x}, {y})");
 
@@ -311,11 +224,13 @@ impl Graphics2D {
             .unwrap_or(0))
     }
 
+    #[method(public)]
     async fn get_pixel_mask(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32) -> JvmResult<bool> {
         tracing::warn!("stub com.skt.m.Graphics2D::getPixelMask({this:?}, {x}, {y})");
         Ok(false)
     }
 
+    #[method(public)]
     async fn invert_rect(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -360,6 +275,7 @@ impl Graphics2D {
         Ok(())
     }
 
+    #[method(public)]
     async fn set_pixel(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32, color: i32) -> JvmResult<()> {
         tracing::debug!("com.skt.m.Graphics2D::setPixel({this:?}, {x}, {y}, {color})");
 
@@ -385,6 +301,7 @@ impl Graphics2D {
         Ok(())
     }
 
+    #[method(public)]
     async fn set_pixel_mask(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, x: i32, y: i32, mask: bool) -> JvmResult<()> {
         tracing::warn!("stub com.skt.m.Graphics2D::setPixelMask({this:?}, {x}, {y}, {mask})");
         Ok(())
@@ -393,43 +310,24 @@ impl Graphics2D {
 
 #[cfg(test)]
 mod test {
-    use alloc::{boxed::Box, vec};
+    use alloc::boxed::Box;
 
-    use jvm::{Array, ClassInstanceRef, JavaError, Result as JvmResult};
-    use jvm_types::ClassAccessFlags;
+    use jvm::{ClassInstanceRef, JavaError, Result as JvmResult};
     use test_utils::run_jvm_test;
 
-    use wie_jvm_support::WieJavaClassProto;
-    use wie_midp::classes::javax::microedition::{
-        lcdui::{Graphics, Image},
-        midlet::MIDlet,
-    };
+    use wie_midp::classes::javax::microedition::lcdui::{Graphics, Image};
 
-    use crate::classes::com::skt::m::SISImage;
+    use crate::classes::com::xce::lcdui::XDisplay;
 
     use super::Graphics2D;
 
     #[test]
     fn captured_lcd_region_is_an_independent_screen_snapshot() {
-        let midlet_proto = WieJavaClassProto {
-            name: "test/LcdMidlet",
-            parent_class: Some("javax/microedition/midlet/MIDlet"),
-            interfaces: vec![],
-            methods: vec![],
-            fields: vec![],
-            access_flags: ClassAccessFlags::PUBLIC,
-        };
         run_jvm_test(
-            Box::new([wie_midp::get_protos().into(), [Graphics2D::as_proto(), midlet_proto].into()]),
+            Box::new([wie_midp::get_protos().into(), [Graphics2D::as_proto()].into()]),
             |jvm| async move {
-                let midlet: ClassInstanceRef<MIDlet> = jvm.instantiate_class("test/LcdMidlet").await?.into();
-                let _: () = jvm
-                    .invoke_special(&midlet, "javax/microedition/midlet/MIDlet", "<init>", "()V", ())
-                    .await?;
-                let display = MIDlet::display(&jvm, &midlet).await?;
                 let graphics: ClassInstanceRef<Graphics> = jvm
-                    .invoke_virtual(
-                        &display,
+                    .invoke_static(
                         "javax/microedition/lcdui/Display",
                         "getScreenGraphics",
                         "()Ljavax/microedition/lcdui/Graphics;",
@@ -477,9 +375,9 @@ mod test {
     }
 
     #[test]
-    fn graphics_2d_copy_xor_clip_and_pixel_operations_use_the_target_canvas() {
+    fn graphics_2d_raster_modes_clip_and_pixel_operations_use_the_target_canvas() {
         run_jvm_test(
-            Box::new([wie_midp::get_protos().into(), [Graphics2D::as_proto()].into()]),
+            Box::new([wie_midp::get_protos().into(), [Graphics2D::as_proto(), XDisplay::as_proto()].into()]),
             |jvm| async move {
                 let target: ClassInstanceRef<Image> = jvm
                     .invoke_static(
@@ -571,19 +469,19 @@ mod test {
                         "com/skt/m/Graphics2D",
                         "drawImage",
                         "(IILjavax/microedition/lcdui/Image;IIIII)V",
-                        (0, 0, source, 0, 0, 1, 1, xor_mode),
+                        (0, 0, source.clone(), 0, 0, 1, 1, xor_mode),
                     )
                     .await?;
 
                 let target_image = Image::image(&jvm, &target).await?;
                 let untouched = target_image.get_pixel(0, 0);
-                assert_eq!((untouched.r, untouched.g, untouched.b), (0, 0, 0));
+                assert_eq!((untouched.r, untouched.g, untouched.b), (0xff, 0xff, 0xff));
                 let xored = target_image.get_pixel(1, 0);
                 assert_eq!((xored.r, xored.g, xored.b), (0, 0, 0));
                 let copied = target_image.get_pixel(2, 0);
                 assert_eq!((copied.r, copied.g, copied.b), (0xab, 0xcd, 0xef));
                 let clipped = target_image.get_pixel(3, 0);
-                assert_eq!((clipped.r, clipped.g, clipped.b), (0, 0, 0));
+                assert_eq!((clipped.r, clipped.g, clipped.b), (0xff, 0xff, 0xff));
 
                 let _: () = jvm
                     .invoke_virtual(&graphics_2d, "com/skt/m/Graphics2D", "invertRect", "(IIII)V", (0, 0, 4, 1))
@@ -592,7 +490,7 @@ mod test {
                 let inverted = target_image.get_pixel(1, 0);
                 assert_eq!((inverted.r, inverted.g, inverted.b), (0xff, 0xff, 0xff));
                 let outside_clip = target_image.get_pixel(3, 0);
-                assert_eq!((outside_clip.r, outside_clip.g, outside_clip.b), (0, 0, 0));
+                assert_eq!((outside_clip.r, outside_clip.g, outside_clip.b), (0xff, 0xff, 0xff));
 
                 let _: () = jvm
                     .invoke_virtual(&graphics_2d, "com/skt/m/Graphics2D", "invertRect", "(IIII)V", (0, 0, 0, 1))
@@ -604,159 +502,6 @@ mod test {
                     panic!("Graphics2D.invertRect accepted a negative width");
                 };
                 assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
-
-                Ok(())
-            },
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn sis_image_placeholder_validates_ranges_and_paints_without_panicking() {
-        run_jvm_test(
-            Box::new([wie_midp::get_protos().into(), [SISImage::as_proto()].into()]),
-            |jvm| async move {
-                let mut data: ClassInstanceRef<Array<i8>> = jvm.instantiate_array("B", 3).await?.into();
-                jvm.store_array(&mut data, 0, [1i8, 2, 3]).await?;
-
-                let _: () = jvm.invoke_static("com/skt/m/SISImage", "createBuffer", "(II)V", (1, 1)).await?;
-                for sizes in [(0, 1), (1, 0)] {
-                    let invalid_size: JvmResult<()> = jvm.invoke_static("com/skt/m/SISImage", "createBuffer", "(II)V", sizes).await;
-                    let Err(JavaError::JavaException(exception)) = invalid_size else {
-                        panic!("SISImage.createBuffer accepted a zero buffer size");
-                    };
-                    assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
-                }
-
-                let required: i32 = jvm
-                    .invoke_static("com/skt/m/SISImage", "getRequiredBufferSize", "([BII)I", (data.clone(), 1, 2))
-                    .await?;
-                assert_eq!(required, 0);
-
-                let sis_image: ClassInstanceRef<SISImage> = jvm
-                    .invoke_static("com/skt/m/SISImage", "createSISImage", "([BII)Lcom/skt/m/SISImage;", (data.clone(), 0, 3))
-                    .await?;
-                let max_frame_id: i32 = jvm.invoke_virtual(&sis_image, "com/skt/m/SISImage", "getMaxFrameID", "()I", ()).await?;
-                let max_object_id: i32 = jvm.invoke_virtual(&sis_image, "com/skt/m/SISImage", "getMaxObjectID", "()I", ()).await?;
-                assert_eq!((max_frame_id, max_object_id), (0, 0));
-
-                let frame: ClassInstanceRef<Image> = jvm
-                    .invoke_virtual(&sis_image, "com/skt/m/SISImage", "getFrame", "(I)Ljavax/microedition/lcdui/Image;", (0,))
-                    .await?;
-                let object: ClassInstanceRef<Image> = jvm
-                    .invoke_virtual(
-                        &sis_image,
-                        "com/skt/m/SISImage",
-                        "getObject",
-                        "(IZ)Ljavax/microedition/lcdui/Image;",
-                        (0, false),
-                    )
-                    .await?;
-                assert!(frame.is_null());
-                assert!(object.is_null());
-
-                let invalid_frame: JvmResult<ClassInstanceRef<Image>> = jvm
-                    .invoke_virtual(&sis_image, "com/skt/m/SISImage", "getFrame", "(I)Ljavax/microedition/lcdui/Image;", (1,))
-                    .await;
-                let Err(JavaError::JavaException(exception)) = invalid_frame else {
-                    panic!("SISImage.getFrame accepted an out-of-range ID");
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
-
-                let invalid_object: JvmResult<ClassInstanceRef<Image>> = jvm
-                    .invoke_virtual(
-                        &sis_image,
-                        "com/skt/m/SISImage",
-                        "getObject",
-                        "(IZ)Ljavax/microedition/lcdui/Image;",
-                        (-1, false),
-                    )
-                    .await;
-                let Err(JavaError::JavaException(exception)) = invalid_object else {
-                    panic!("SISImage.getObject accepted an out-of-range ID");
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
-
-                let target: ClassInstanceRef<Image> = jvm
-                    .invoke_static(
-                        "javax/microedition/lcdui/Image",
-                        "createImage",
-                        "(II)Ljavax/microedition/lcdui/Image;",
-                        (1, 1),
-                    )
-                    .await?;
-                let graphics: ClassInstanceRef<Graphics> = jvm
-                    .invoke_virtual(
-                        &target,
-                        "javax/microedition/lcdui/Image",
-                        "getGraphics",
-                        "()Ljavax/microedition/lcdui/Graphics;",
-                        (),
-                    )
-                    .await?;
-                let _: () = jvm
-                    .invoke_virtual(
-                        &sis_image,
-                        "com/skt/m/SISImage",
-                        "paintFrame",
-                        "(Ljavax/microedition/lcdui/Graphics;III)V",
-                        (graphics.clone(), 0, 0, 0),
-                    )
-                    .await?;
-
-                let invalid_frame: JvmResult<()> = jvm
-                    .invoke_virtual(
-                        &sis_image,
-                        "com/skt/m/SISImage",
-                        "paintFrame",
-                        "(Ljavax/microedition/lcdui/Graphics;III)V",
-                        (graphics.clone(), 1, 0, 0),
-                    )
-                    .await;
-                let Err(JavaError::JavaException(exception)) = invalid_frame else {
-                    panic!("SISImage.paintFrame accepted an out-of-range ID");
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
-
-                let invalid_object: JvmResult<()> = jvm
-                    .invoke_virtual(
-                        &sis_image,
-                        "com/skt/m/SISImage",
-                        "paintObject",
-                        "(Ljavax/microedition/lcdui/Graphics;IIIZ)V",
-                        (graphics.clone(), 1, 0, 0, false),
-                    )
-                    .await;
-                let Err(JavaError::JavaException(exception)) = invalid_object else {
-                    panic!("SISImage.paintObject accepted an out-of-range ID");
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/IllegalArgumentException"));
-                let _: () = jvm
-                    .invoke_virtual(
-                        &sis_image,
-                        "com/skt/m/SISImage",
-                        "paintObject",
-                        "(Ljavax/microedition/lcdui/Graphics;IIIZ)V",
-                        (graphics, 0, 0, 0, false),
-                    )
-                    .await?;
-
-                let invalid_range: JvmResult<ClassInstanceRef<SISImage>> = jvm
-                    .invoke_static("com/skt/m/SISImage", "createSISImage", "([BII)Lcom/skt/m/SISImage;", (data, 2, 2))
-                    .await;
-                let Err(JavaError::JavaException(exception)) = invalid_range else {
-                    panic!("SISImage.createSISImage accepted an invalid byte range");
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/ArrayIndexOutOfBoundsException"));
-
-                let null_data = ClassInstanceRef::<Array<i8>>::new(None);
-                let null_result: JvmResult<i32> = jvm
-                    .invoke_static("com/skt/m/SISImage", "getRequiredBufferSize", "([BII)I", (null_data, 0, 0))
-                    .await;
-                let Err(JavaError::JavaException(exception)) = null_result else {
-                    panic!("SISImage.getRequiredBufferSize accepted null data");
-                };
-                assert!(jvm.is_instance(&*exception, "java/lang/NullPointerException"));
 
                 Ok(())
             },

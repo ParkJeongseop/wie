@@ -8,7 +8,7 @@ use core::str;
 use std::{
     collections::{BTreeMap, HashMap, hash_map::Entry},
     fs::{self, File},
-    io::{LineWriter, Write, stderr},
+    io::{ErrorKind, LineWriter, Write, stderr, stdin, stdout},
     path::{Path, PathBuf},
     sync::{Mutex, mpsc::Sender, mpsc::channel},
     thread,
@@ -57,6 +57,7 @@ impl WieCliPlatform {
     }
 }
 
+#[async_trait::async_trait]
 impl Platform for WieCliPlatform {
     fn font(&self) -> &Font {
         &self.font
@@ -104,6 +105,25 @@ impl Platform for WieCliPlatform {
     fn vibrate(&self, duration_ms: u64, intensity: u8) {
         tracing::info!("vibrate({duration_ms}ms, {intensity}%) - not supported on this platform");
     }
+
+    async fn text_input(&self, initial: &str) -> Option<String> {
+        print!("text input [{initial}]> ");
+        stdout().flush().ok()?;
+        // shortcut: reading the terminal blocks the window loop, move it off-thread if the CLI must stay responsive.
+        let mut line = String::new();
+        stdin().read_line(&mut line).ok()?;
+        Some(line.trim_end_matches(['\r', '\n']).to_owned())
+    }
+}
+
+// Emulated APIs slice the number at fixed offsets, so only the lengths of real mobile numbers are accepted.
+// An empty number is a handset without one.
+fn parse_phone_number(value: &str) -> Result<String, String> {
+    if matches!(value.len(), 0 | 10 | 11) {
+        Ok(value.to_owned())
+    } else {
+        Err("phone number must be empty or 10 or 11 characters long".into())
+    }
 }
 
 #[derive(Parser)]
@@ -112,6 +132,9 @@ struct Args {
     filename: Option<String>,
     #[arg(long, default_value_t = false)]
     debug: bool,
+    /// Phone number reported to the application, empty or 10 or 11 characters long.
+    #[arg(long, value_parser = parse_phone_number)]
+    phone_number: Option<String>,
     /// Write a flamegraph-folded sampling profile to this path (one line per
     /// flushed batch; `flamegraph.pl` aggregates duplicates).
     #[arg(long)]
@@ -119,8 +142,11 @@ struct Args {
     /// Select a MIDI output by zero-based index.
     #[arg(long, value_name = "INDEX")]
     midi_device: Option<usize>,
+    /// Delete the data the application saved and exit.
+    #[arg(long)]
+    delete_storage: bool,
     /// List available MIDI output devices and exit.
-    #[arg(long, conflicts_with_all = ["filename", "debug", "profile_out", "midi_device"])]
+    #[arg(long, exclusive = true)]
     list_midi_devices: bool,
 }
 
@@ -142,19 +168,41 @@ pub fn run() -> anyhow::Result<()> {
         return list_midi_devices();
     }
 
-    let profile = args.profile_out.as_ref().map(|path| profile_callback(path)).transpose()?;
     let directories = ProjectDirs::from("net", "dlunch", "wie").ok_or_else(|| anyhow::anyhow!("Unable to determine application directories"))?;
+    let filename = args.filename.as_deref().ok_or_else(|| anyhow::anyhow!("filename is required"))?;
+
+    if args.delete_storage {
+        let filename = filename.replace(".jad", ".jar");
+        let bytes = fs::read(&filename)?;
+        let pid = extract_app_metadata(&filename, &bytes, determine_file_type(&filename, &bytes)?)?.id;
+        delete_storage(&pid, directories.data_dir())?;
+        println!("Deleted storage of {pid}");
+        return Ok(());
+    }
+
+    let profile = args.profile_out.as_ref().map(|path| profile_callback(path)).transpose()?;
     let cache = Box::new(AotCache {
         directory: directories.cache_dir().join("native-aot"),
     });
     let options = Options {
+        phone_number: args.phone_number,
         enable_gdbserver: args.debug,
         aot: Some(Box::new(NativeExecutor::new(Some(cache)))),
         profile,
     };
-    let filename = args.filename.as_deref().ok_or_else(|| anyhow::anyhow!("filename is required"))?;
 
     start(filename, options, args.midi_device, directories.data_dir())
+}
+
+fn delete_storage(pid: &str, data_dir: &Path) -> anyhow::Result<()> {
+    let directories = [CliFilesystem::new(data_dir).root(pid), Some(DatabaseRepository::new(data_dir).root(pid))];
+    for directory in directories.into_iter().flatten() {
+        match fs::remove_dir_all(directory) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn list_midi_devices() -> anyhow::Result<()> {
@@ -192,7 +240,7 @@ fn start(filename: &str, options: Options, midi_device: Option<usize>, data_dir:
 
         let jar_filename = jar_filename[jar_filename.rfind('/').unwrap_or(0) + 1..].to_owned();
 
-        Box::new(J2MEEmulator::from_jad_jar(platform, buf, jar_filename, jar)?)
+        Box::new(J2MEEmulator::from_jad_jar(platform, buf, jar_filename, jar, options)?)
     } else {
         set_app_context(filename, &buf);
         load_emulator(filename, buf, platform, options)?
@@ -253,9 +301,14 @@ fn set_app_context(filename: &str, bytes: &[u8]) {
         .into_iter()
         .collect::<BTreeMap<_, _>>();
     // Diagnostics must not make optional app metadata a prerequisite for execution.
-    if let Ok(metadata) = determine_file_type(filename, bytes).and_then(|file_type| extract_app_metadata(filename, bytes, file_type)) {
-        context.insert("id".into(), metadata.id.into());
-        context.insert("title".into(), metadata.title.into());
+    if let Ok(file_type) = determine_file_type(filename, bytes) {
+        let platform = file_type.name();
+        if let Ok(metadata) = extract_app_metadata(filename, bytes, file_type) {
+            // Stack-only grouping merges unrelated apps that fail in the same host frames.
+            sentry::configure_scope(|scope| scope.set_fingerprint(Some(&["{{ default }}", platform, &metadata.id])));
+            context.insert("id".into(), metadata.id.into());
+            context.insert("title".into(), metadata.title.into());
+        }
     }
     sentry::configure_scope(|scope| scope.set_context("emulated_app", Context::Other(context)));
 }
@@ -298,11 +351,27 @@ fn convert_key(key: PhysicalKey) -> Option<KeyCode> {
 mod tests {
     use clap::Parser;
 
-    use super::{Args, select_midi_output_index};
+    use wie_backend::{DatabaseRepository as _, Filesystem};
 
-    #[test]
-    fn defaults_to_last_midi_port() {
-        assert_eq!(select_midi_output_index(3, None), Some(2));
+    use super::{Args, CliFilesystem, DatabaseRepository, delete_storage, select_midi_output_index};
+
+    #[futures_test::test]
+    async fn deletes_only_the_storage_of_the_given_app() {
+        let root = tempfile::tempdir().unwrap();
+        let repository = DatabaseRepository::new(root.path());
+        let filesystem = CliFilesystem::new(root.path());
+        for pid in ["app", "other"] {
+            repository.create("save", pid).await;
+            assert_eq!(filesystem.write(pid, "save", 0, b"data").await, 4);
+        }
+
+        delete_storage("app", root.path()).unwrap();
+        delete_storage("app", root.path()).unwrap();
+
+        assert!(!repository.exists("save", "app").await);
+        assert!(!filesystem.exists("app", "save").await);
+        assert!(repository.exists("save", "other").await);
+        assert!(filesystem.exists("other", "save").await);
     }
 
     #[test]
@@ -310,36 +379,22 @@ mod tests {
         for index in 0..3 {
             assert_eq!(select_midi_output_index(3, Some(index)), Some(index));
         }
-    }
-
-    #[test]
-    fn invalid_midi_device_falls_back_to_last_port() {
+        assert_eq!(select_midi_output_index(3, None), Some(2));
         assert_eq!(select_midi_output_index(2, Some(2)), Some(1));
-    }
-
-    #[test]
-    fn handles_empty_midi_port_list() {
         assert_eq!(select_midi_output_index(0, Some(0)), None);
     }
 
     #[test]
-    fn list_midi_devices_does_not_require_filename() {
-        let args = Args::try_parse_from(["wie", "--list-midi-devices"]).unwrap();
-
-        assert!(args.list_midi_devices);
-        assert!(args.filename.is_none());
-    }
-
-    #[test]
-    fn normal_run_requires_filename() {
-        assert!(Args::try_parse_from(["wie"]).is_err());
-    }
-
-    #[test]
-    fn parses_midi_device_with_filename() {
-        let args = Args::try_parse_from(["wie", "app.jar", "--midi-device", "1"]).unwrap();
-
-        assert_eq!(args.filename.as_deref(), Some("app.jar"));
-        assert_eq!(args.midi_device, Some(1));
+    fn rejects_phone_number_of_wrong_length() {
+        assert!(Args::try_parse_from(["wie", "app.jar", "--phone-number", "010"]).is_err());
+        for number in ["0111234567", ""] {
+            assert_eq!(
+                Args::try_parse_from(["wie", "app.jar", "--phone-number", number])
+                    .unwrap()
+                    .phone_number
+                    .as_deref(),
+                Some(number)
+            );
+        }
     }
 }

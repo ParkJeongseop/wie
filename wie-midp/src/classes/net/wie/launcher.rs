@@ -1,49 +1,27 @@
-use alloc::{boxed::Box, vec};
+use alloc::boxed::Box;
 
-use jvm::{ClassInstanceRef, JavaError, JavaValue, Jvm, Result as JvmResult};
-use jvm_class_proto::{JavaMethodProto, MethodBody};
-use jvm_types::{ClassAccessFlags, MethodAccessFlags};
+use jvm::{ClassInstance, ClassInstanceRef, JavaError, JavaValue, Jvm, Result as JvmResult};
+use jvm_class_proto::{MethodBody, java_class, java_methods};
 use rustjava_runtime::classes::java::lang::{Class as JavaLangClass, String};
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
-use crate::classes::javax::microedition::midlet::MIDlet;
+use crate::classes::{javax::microedition::midlet::MIDlet, net::wie::EventQueue};
 
 // class net.wie.Launcher
+#[java_class(name = "net/wie/Launcher", public)]
 pub struct Launcher;
 
+#[java_methods]
 impl Launcher {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "net/wie/Launcher",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new(
-                    "start",
-                    "(Ljava/lang/String;)V",
-                    Self::start,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "startMIDlet",
-                    "(Ljavax/microedition/midlet/MIDlet;)V",
-                    Self::start_midlet,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-            ],
-            fields: vec![],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(public, static)]
     async fn start(jvm: &Jvm, _context: &mut WieJvmContext, main_class: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("net.wie.Launcher::start({main_class:?})");
 
         // Load the MIDlet through the system class loader: `jvm.new_class` resolves via
         // the *current* class's loader, and net/wie itself lives in the runtime rustjar
         // loader whose chain cannot see the application jar on the class path.
-        let class_loader = jvm
+        let class_loader: Box<dyn ClassInstance> = jvm
             .invoke_static("java/lang/ClassLoader", "getSystemClassLoader", "()Ljava/lang/ClassLoader;", ())
             .await?;
         let clazz: ClassInstanceRef<JavaLangClass> = jvm
@@ -55,7 +33,7 @@ impl Launcher {
                 (main_class,),
             )
             .await?;
-        let main_class: Box<dyn jvm::ClassInstance> = jvm
+        let main_class: Box<dyn ClassInstance> = jvm
             .invoke_virtual(&clazz, "java/lang/Class", "newInstance", "()Ljava/lang/Object;", ())
             .await?;
 
@@ -63,6 +41,7 @@ impl Launcher {
             .await
     }
 
+    #[method(name = "startMIDlet", public, static)]
     async fn start_midlet(jvm: &Jvm, context: &mut WieJvmContext, midlet: ClassInstanceRef<MIDlet>) -> JvmResult<()> {
         tracing::debug!("net.wie.Launcher::startMIDlet({midlet:?})");
 
@@ -86,7 +65,7 @@ impl MethodBody<JavaError, WieJvmContext> for EventLoopRunner {
         jvm.attach_thread(None).await?;
 
         // event loop
-        let event_queue = jvm
+        let event_queue: ClassInstanceRef<EventQueue> = jvm
             .invoke_static("net/wie/EventQueue", "getEventQueue", "()Lnet/wie/EventQueue;", ())
             .await?;
 

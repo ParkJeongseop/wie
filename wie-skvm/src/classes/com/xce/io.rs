@@ -5,6 +5,6 @@ mod file_output_stream;
 mod x_file;
 
 pub use {
-    byte_to_char_converter::ByteToCharConverter, byte_to_char_euc_kr::ByteToCharEUC_KR, file_input_stream::FileInputStream,
+    byte_to_char_converter::ByteToCharConverter, byte_to_char_euc_kr::ByteToCharEucKr, file_input_stream::FileInputStream,
     file_output_stream::FileOutputStream, x_file::XFile,
 };

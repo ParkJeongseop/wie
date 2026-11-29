@@ -2,9 +2,10 @@ use alloc::{boxed::Box, format, string::String, string::ToString, vec::Vec};
 use core::mem::size_of;
 
 use jvm::{
-    ClassDefinition, ClassInstance, ClassInstanceRef, JavaError, JavaType, Jvm,
+    ClassDefinition, ClassInstance, ClassInstanceRef, JavaError, Jvm,
     runtime::{JavaLangClass, JavaLangClassLoader, JavaLangString},
 };
+use jvm_types::JavaType;
 use rustjava_runtime::classes::java::util::Vector;
 use wipi_types::lgt::java::{
     LGT_JAVA_CLASS_SUPER_CLASS_IS_NAME, LgtJavaClass as RawJavaClass, LgtJavaClassDescriptor as RawJavaClassDescriptor,
@@ -49,6 +50,7 @@ pub fn get_java_interface_method(core: &mut ArmCore, function_index: u32) -> Res
         0x22 => core.make_svc_stub(SVC_CATEGORY_JAVA_SYSTEM, JavaSystemSvcId::RaiseNullPointerException)?,
         0x23 => core.make_svc_stub(SVC_CATEGORY_JAVA_SYSTEM, JavaSystemSvcId::RaiseArrayIndexException)?,
         0x25 => core.make_svc_stub(SVC_CATEGORY_JAVA_SYSTEM, JavaSystemSvcId::RaiseArithmeticException)?,
+        0x26 => core.make_svc_stub(SVC_CATEGORY_JAVA_SYSTEM, JavaSystemSvcId::RaiseClassCastException)?,
         0x54 => core.make_svc_stub(SVC_CATEGORY_JAVA_SYSTEM, JavaSystemSvcId::Unk54)?,
         0x55 => core.make_svc_stub(SVC_CATEGORY_JAVA_SYSTEM, JavaSystemSvcId::Unk55)?,
         0x56 => core.make_svc_stub(SVC_CATEGORY_JAVA_SYSTEM, JavaSystemSvcId::MonitorEnter)?,
@@ -121,6 +123,7 @@ async fn handle_java_system_svc(core: &mut ArmCore, (jvm, ptr_jar_path): &mut (J
                 .await?
                 .write(core, lr),
             JavaSystemSvcId::RaiseArithmeticException => EmulatedFunction::call(&java_raise_arithmetic_exception, core, jvm).await?.write(core, lr),
+            JavaSystemSvcId::RaiseClassCastException => EmulatedFunction::call(&java_raise_class_cast_exception, core, jvm).await?.write(core, lr),
             JavaSystemSvcId::Unk1 => EmulatedFunction::call(&java_unk1, core, &mut ()).await?.write(core, lr),
             JavaSystemSvcId::Unk2 => EmulatedFunction::call(&java_unk2, core, &mut ()).await?.write(core, lr),
             JavaSystemSvcId::Unk3 => EmulatedFunction::call(&java_unk3, core, &mut ()).await?.write(core, lr),
@@ -305,6 +308,12 @@ async fn java_raise_arithmetic_exception(core: &mut ArmCore, jvm: &mut Jvm) -> R
         tracing::debug!("ArithmeticException raised by guest code at lr {lr:#x}");
     }
     let JavaError::JavaException(exception) = jvm.exception("java/lang/ArithmeticException", "/ by zero").await;
+    Err(WieError::JavaException(LgtJvmSupport::class_instance_raw(&*exception)))
+}
+
+async fn java_raise_class_cast_exception(_core: &mut ArmCore, jvm: &mut Jvm) -> Result<()> {
+    tracing::debug!("java_raise_class_cast_exception()");
+    let JavaError::JavaException(exception) = jvm.exception("java/lang/ClassCastException", "").await;
     Err(WieError::JavaException(LgtJvmSupport::class_instance_raw(&*exception)))
 }
 
@@ -933,23 +942,19 @@ mod tests {
 
     #[test]
     fn test_imported_member_link_outputs() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_clone = done.clone();
         let system_clone = system.clone();
 
         system.spawn(async move || {
-            let mut core = ArmCore::new(wie_backend::Options {
-                enable_gdbserver: false,
-                aot: None,
-                profile: None,
-            })?;
+            let mut core = ArmCore::new(wie_backend::Options::default())?;
             Allocator::init(&mut core)?;
             let mut context = core.save_context();
             let stack = Allocator::alloc(&mut core, 0x100)?;
             context.sp = stack + 0x80;
             core.restore_context(&context);
-            let mut jvm = LgtJvmSupport::init(&mut core, &system_clone, None).await?;
+            let mut jvm = LgtJvmSupport::init(&mut core, &system_clone, None, &[]).await?;
             let class_name = "org/kwis/msp/lcdui/Font";
             jvm.resolve_class(class_name).await.unwrap();
 

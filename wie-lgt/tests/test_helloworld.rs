@@ -16,7 +16,14 @@ pub fn test_helloworld() -> Result<()> {
     let executor = TestNativeExecutor::new();
     let executed = executor.executed.clone();
 
-    for aot in [None, Some(Box::new(executor) as _)] {
+    // Archives can store the entrypoint jar under a `P/` directory. `load()` strips that prefix
+    // from every filesystem key, so the classpath name must be stripped the same way, or the
+    // entrypoint fails to load with "Missing binary.mod in P/...".
+    for (aot, jar_name) in [
+        (None, "application.jar"),
+        (Some(Box::new(executor) as _), "application.jar"),
+        (None, "P/00000000.jar"),
+    ] {
         let stdout = Arc::new(Mutex::new(Vec::new()));
         let exited = Arc::new(AtomicBool::new(false));
 
@@ -36,16 +43,8 @@ pub fn test_helloworld() -> Result<()> {
         let mut archive = extract_zip(include_bytes!("data/helloworld_lgt.zip"))?;
         assert_eq!(LgtEmulator::archive_id(&archive).as_deref(), Some("PD000000"));
         let jar = archive.remove("00000000.jar").unwrap();
-        archive.insert("application.jar".into(), jar);
-        let mut emulator = LgtEmulator::from_archive(
-            platform,
-            archive,
-            Options {
-                enable_gdbserver: false,
-                aot,
-                profile: None,
-            },
-        )?;
+        archive.insert(jar_name.into(), jar);
+        let mut emulator = LgtEmulator::from_archive(platform, archive, Options { aot, ..Default::default() })?;
 
         while !exited.load(Ordering::SeqCst) {
             emulator.tick()?;
@@ -90,15 +89,7 @@ pub fn test_helloworld_jar_under_p_prefix() -> Result<()> {
     let mut archive = extract_zip(include_bytes!("data/helloworld_lgt.zip"))?;
     let jar = archive.remove("00000000.jar").unwrap();
     archive.insert("P/00000000.jar".into(), jar);
-    let mut emulator = LgtEmulator::from_archive(
-        platform,
-        archive,
-        Options {
-            enable_gdbserver: false,
-            aot: None,
-            profile: None,
-        },
-    )?;
+    let mut emulator = LgtEmulator::from_archive(platform, archive, Options::default())?;
 
     while !exited.load(Ordering::SeqCst) {
         emulator.tick()?;

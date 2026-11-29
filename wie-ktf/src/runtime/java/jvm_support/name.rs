@@ -69,31 +69,6 @@ impl JavaFullName {
 
     /// Which of `names`, given as (name, descriptor), the member name at `ptr` is. The name is read once for
     /// all of them unless it is longer than what is read or ends at the memory boundary.
-    pub fn position(core: &ArmCore, ptr: u32, names: &[(&str, &str)]) -> Result<Option<usize>> {
-        let mut buffer = [0; 32];
-        let read = match core.read_bytes(ptr.wrapping_add(1), &mut buffer) {
-            Err(WieError::InvalidMemoryAccess(_)) => 0,
-            result => result?,
-        };
-        let end = buffer[..read].iter().position(|&byte| byte == 0);
-        for (index, (name, descriptor)) in names.iter().enumerate() {
-            let length = descriptor.len() + name.len() + 2;
-            // A name of another length is told apart by where it ends, and most of the same length by their
-            // last letter, before the text is compared.
-            let last = name.as_bytes().last().copied().unwrap_or(b'+');
-            if end.map_or(length <= read, |end| end + 1 != length || buffer[end - 1] != last) {
-                continue;
-            }
-            let head = &buffer[..read.min(length)];
-            if Self::text_continues(head, 0, Self::text_parts(name, descriptor))
-                && (head.len() == length || Self::matches(core, ptr, name, descriptor)?)
-            {
-                return Ok(Some(index));
-            }
-        }
-        Ok(None)
-    }
-
     /// The text a member carries after its tag, in the pieces it is compared by.
     fn text_parts<'a>(name: &'a str, descriptor: &'a str) -> [&'a [u8]; 4] {
         [descriptor.as_bytes(), b"+", name.as_bytes(), b"\0"]
@@ -156,11 +131,7 @@ mod tests {
 
     #[test]
     fn full_names_borrow_parts_and_reread_guest_changes() -> Result<()> {
-        let mut core = ArmCore::new(wie_backend::Options {
-            enable_gdbserver: false,
-            aot: None,
-            profile: None,
-        })?;
+        let mut core = ArmCore::new(wie_backend::Options::default())?;
         core.map(0x1000, 0x1000)?;
 
         for (name, descriptor) in [("count", "I"), ("\u{ac00}", "(Ljava/lang/String;)V")] {
@@ -176,11 +147,6 @@ mod tests {
             assert!(JavaFullName::matches(&core, 0x1000, name, descriptor)?);
             assert!(!JavaFullName::matches(&core, 0x1000, "other", descriptor)?);
             assert!(!JavaFullName::matches(&core, 0x1000, name, "J")?);
-            assert_eq!(
-                JavaFullName::position(&core, 0x1000, &[("other", descriptor), (name, "J"), (name, descriptor)])?,
-                Some(2)
-            );
-            assert_eq!(JavaFullName::position(&core, 0x1000, &[("other", descriptor)])?, None);
 
             core.write_bytes(0x1000, &JavaFullName::new("updated", "J").as_bytes())?;
             let updated = JavaFullName::from_ptr(&core, 0x1000)?;
@@ -193,19 +159,11 @@ mod tests {
         core.write_bytes(0x1000, &[0; 64])?;
         core.write_bytes(0x1000, &JavaFullName::new("clip", "I").as_bytes())?;
         assert!(!JavaFullName::matches(&core, 0x1000, "clipX", "I")?);
-        assert_eq!(
-            JavaFullName::position(&core, 0x1000, &[("clipX", "I"), ("cli", "I"), ("clip", "I")])?,
-            Some(2)
-        );
         core.write_bytes(0x1000, &JavaFullName::new("clipX", "I").as_bytes())?;
         for other in ["clipY", "slipX", "clip"] {
             assert!(!JavaFullName::matches(&core, 0x1000, other, "I")?);
         }
         assert!(!JavaFullName::matches(&core, 0x1000, "clipX", "J")?);
-        assert_eq!(
-            JavaFullName::position(&core, 0x1000, &[("clipY", "I"), ("slipX", "I"), ("clip", "I"), ("clipX", "I")])?,
-            Some(3)
-        );
         let long_name = "member".repeat(12);
         for name in ["x", long_name.as_str()] {
             let bytes = JavaFullName::new(name, "I").as_bytes();
@@ -213,8 +171,6 @@ mod tests {
             core.write_bytes(address, &bytes)?;
             assert!(JavaFullName::matches(&core, address, name, "I")?);
             assert!(!JavaFullName::matches(&core, address, &format!("{name}suffix"), "I")?);
-            assert_eq!(JavaFullName::position(&core, address, &[("y", "I"), (name, "I")])?, Some(1));
-            assert_eq!(JavaFullName::position(&core, address, &[(&format!("{name}suffix"), "I")])?, None);
         }
         Ok(())
     }

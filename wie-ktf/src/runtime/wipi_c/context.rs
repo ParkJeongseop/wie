@@ -1,8 +1,8 @@
-use alloc::{boxed::Box, vec::Vec};
+use alloc::{boxed::Box, string::String, vec, vec::Vec};
 
 use jvm::{
-    Jvm,
-    runtime::{JavaIoInputStream, JavaLangClassLoader},
+    ClassInstance, Jvm,
+    runtime::{JavaIoInputStream, JavaLangString},
 };
 use wipi_types::wipic::{WIPICIndirectPtr, WIPICWord};
 
@@ -45,6 +45,7 @@ impl WIPICContext for KtfWIPICContext {
         let ptr = Allocator::alloc(&mut self.core, size + 12)?; // all allocation has indirect pointer
         write_generic(&mut self.core, ptr, ptr + 4)?;
         write_generic(&mut self.core, ptr + 4, size)?;
+        self.core.write_bytes(ptr + 12, &vec![0; size as usize])?;
 
         Ok(WIPICIndirectPtr(ptr))
     }
@@ -82,8 +83,8 @@ impl WIPICContext for KtfWIPICContext {
         Ok(base + 8) // all data has offset of 8 bytes
     }
 
-    fn system(&mut self) -> &mut System {
-        &mut self.system
+    fn system(&self) -> &System {
+        &self.system
     }
 
     async fn call_function(&mut self, address: WIPICWord, args: &[WIPICWord]) -> Result<WIPICWord> {
@@ -117,11 +118,22 @@ impl WIPICContext for KtfWIPICContext {
         Ok(())
     }
 
-    async fn get_resource_size(&self, name: &str) -> Result<Option<usize>> {
-        let class_loader = JavaLangClassLoader::get_system_class_loader(&self.jvm)
+    async fn java_property(&self, name: &str) -> Result<Option<String>> {
+        let name = JavaLangString::from_rust_string(&self.jvm, name).await.unwrap();
+        let value: Option<Box<dyn ClassInstance>> = self
+            .jvm
+            .invoke_static("java/lang/System", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", (name,))
             .await
-            .map_err(|err| WieError::FatalError(alloc::format!("Failed to get class loader for resource {name:?}: {err:?}")))?;
-        let stream = match JavaLangClassLoader::get_resource_as_stream(&self.jvm, &class_loader, name).await {
+            .unwrap();
+
+        Ok(match value {
+            Some(value) => Some(JavaLangString::to_rust_string(&self.jvm, &value).await.unwrap()),
+            None => None,
+        })
+    }
+
+    async fn get_resource_size(&self, name: &str) -> Result<Option<usize>> {
+        let stream = match JvmSupport::open_resource(&self.jvm, name).await {
             Ok(stream) => stream,
             Err(err) => {
                 tracing::error!("Java exception while opening resource for size query: name={name:?}, error={err:?}");
@@ -148,10 +160,7 @@ impl WIPICContext for KtfWIPICContext {
     }
 
     async fn read_resource(&self, name: &str) -> Result<Vec<u8>> {
-        let class_loader = JavaLangClassLoader::get_system_class_loader(&self.jvm)
-            .await
-            .map_err(|err| WieError::FatalError(alloc::format!("Failed to get class loader for resource {name:?}: {err:?}")))?;
-        let stream = match JavaLangClassLoader::get_resource_as_stream(&self.jvm, &class_loader, name).await {
+        let stream = match JvmSupport::open_resource(&self.jvm, name).await {
             Ok(Some(stream)) => stream,
             Ok(None) => return Err(WieError::FatalError(alloc::format!("Resource disappeared before read: {name:?}"))),
             Err(err) => {
@@ -207,29 +216,48 @@ mod tests {
 
     use bytemuck::Zeroable;
 
-    use test_utils::TestPlatform;
-    use wie_backend::{DefaultTaskRunner, System};
+    use test_utils::{TestPlatform, run_jvm_test_with_system};
+    use wie_backend::{DefaultTaskRunner, Options, System};
     use wie_core_arm::{Allocator, ArmCore};
     use wie_jvm_support::JvmSupport;
-    use wie_util::{Result, write_generic};
-    use wie_wipi_c::api::kernel;
+    use wie_util::{ByteRead, ByteWrite, Result, write_generic};
+    use wie_wipi_c::{WIPICContext, api::kernel};
 
     use super::KtfWIPICContext;
     use crate::runtime::{KtfJvmSupport, KtfJvmThreadContext};
 
     #[test]
+    fn indirect_allocations_clear_reused_payloads() -> Result<()> {
+        run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
+            let mut core = ArmCore::new(Options::default()).unwrap();
+            Allocator::init(&mut core).unwrap();
+            let mut context = KtfWIPICContext::new(core, system, jvm);
+
+            for size in [84, 1024] {
+                let memory = kernel::alloc(&mut context, size).await.unwrap();
+                let address = context.data_ptr(memory).unwrap();
+                context.write_bytes(address, &alloc::vec![0xa5; size as usize]).unwrap();
+                kernel::free(&mut context, memory).await.unwrap();
+
+                let reused = kernel::alloc(&mut context, size).await.unwrap();
+                let mut bytes = alloc::vec![0xff; size as usize];
+                context.read_bytes(context.data_ptr(reused).unwrap(), &mut bytes).unwrap();
+                assert!(bytes.iter().all(|byte| *byte == 0));
+                kernel::free(&mut context, reused).await.unwrap();
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
     fn timer_fault_diagnostics_survive_java_exception_restoration() -> Result<()> {
-        let mut system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
+        let system = System::new(Box::new(TestPlatform::new()), "", "", DefaultTaskRunner);
         let done = Arc::new(AtomicBool::new(false));
         let done_task = done.clone();
-        let mut system_task = system.clone();
+        let system_task = system.clone();
 
         system.spawn(async move || {
-            let mut core = ArmCore::new(wie_backend::Options {
-                enable_gdbserver: false,
-                aot: None,
-                profile: None,
-            })?;
+            let mut core = ArmCore::new(wie_backend::Options::default())?;
             Allocator::init(&mut core)?;
             let mut caller = core.save_context();
             caller.sp = Allocator::alloc(&mut core, 0x100)? + 0x100;
@@ -238,7 +266,7 @@ mod tests {
             let thread = Allocator::alloc(&mut core, size_of::<KtfJvmThreadContext>() as u32)?;
             write_generic(&mut core, thread, KtfJvmThreadContext::zeroed())?;
             KtfJvmSupport::set_current_thread_context(&mut core, thread)?;
-            let (jvm, _) = KtfJvmSupport::init(&mut core, &mut system_task, None).await?;
+            let (jvm, _) = KtfJvmSupport::init(&mut core, &system_task, None, &[]).await?;
             let queue = jvm.new_class("net/wie/EventQueue", "()V", ()).await.unwrap();
             let timer = Allocator::alloc(&mut core, size_of::<kernel::WIPICTimer>() as u32)?;
             let mut context = KtfWIPICContext::new(core.clone(), system_task.clone(), jvm.clone());

@@ -1,5 +1,5 @@
 use alloc::{boxed::Box, vec};
-use core::mem::size_of;
+use core::mem::{offset_of, size_of};
 
 use bytemuck::{Pod, Zeroable};
 use wipi_types::{
@@ -385,9 +385,24 @@ pub async fn get_screen_framebuffer(context: &mut dyn WIPICContext, kind: WIPICW
         return Err(WieError::FatalError(alloc::format!("Unsupported LGT screen kind {kind}")));
     }
 
+    let slot = screen_framebuffer_slot(context)?;
+    Ok(WIPICIndirectPtr(read_generic(context, slot)?))
+}
+
+/// What a WIPI C component draws into and how: the framebuffer behind `screen`, and the clip and
+/// origin of the graphics context `graphics`.
+pub fn drawing_target(context: &dyn WIPICContext, screen: WIPICIndirectPtr, graphics: WIPICWord) -> Result<(FrameBuffer, Clip, [i32; 2])> {
+    let framebuffer = resolve_framebuffer(context, screen)?;
+    let resolved = resolve_context(context, &framebuffer, graphics)?;
+    Ok((framebuffer.framebuffer, resolved.clip, [resolved.translation_x, resolved.translation_y]))
+}
+
+/// Where the process keeps its screen framebuffer, which is created on first use.
+pub fn screen_framebuffer_slot(context: &mut dyn WIPICContext) -> Result<u32> {
     let (ptr_state, mut state) = state(context)?;
+    let slot = ptr_state + offset_of!(LgtGraphicsState, ptr_screen_wrapper) as u32;
     if state.ptr_screen_wrapper != 0 {
-        return Ok(WIPICIndirectPtr(state.ptr_screen_wrapper));
+        return Ok(slot);
     }
 
     let app_y = application_y(&state);
@@ -406,7 +421,7 @@ pub async fn get_screen_framebuffer(context: &mut dyn WIPICContext, kind: WIPICW
             owned_image: 0,
             ptr_graphics: ptr_screen_view.0,
             ptr_image: 0,
-            screen_kind: kind,
+            screen_kind: 0,
         },
     )?;
 
@@ -414,7 +429,7 @@ pub async fn get_screen_framebuffer(context: &mut dyn WIPICContext, kind: WIPICW
     write_generic(context, ptr_state, state)?;
     resize_presentation(context, state.physical_width, state.physical_height)?;
 
-    Ok(ptr_wrapper)
+    Ok(slot)
 }
 
 pub async fn create_offscreen_framebuffer(context: &mut dyn WIPICContext, width: i32, height: i32) -> Result<WIPICIndirectPtr> {
@@ -1094,12 +1109,7 @@ mod tests {
     #[test]
     fn destroying_an_image_releases_its_guest_allocations() -> Result<()> {
         run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
-            let mut core = ArmCore::new(wie_backend::Options {
-                enable_gdbserver: false,
-                aot: None,
-                profile: None,
-            })
-            .unwrap();
+            let mut core = ArmCore::new(wie_backend::Options::default()).unwrap();
             Allocator::init(&mut core).unwrap();
             let mut context = LgtWIPICContext::new(core.clone(), system, jvm);
             let mut bmp = [0u8; 58];
@@ -1136,12 +1146,7 @@ mod tests {
     #[test]
     fn context_queries_write_values_and_exclusive_clip_bounds() -> Result<()> {
         run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), |jvm, system| async move {
-            let mut core = ArmCore::new(wie_backend::Options {
-                enable_gdbserver: false,
-                aot: None,
-                profile: None,
-            })
-            .unwrap();
+            let mut core = ArmCore::new(wie_backend::Options::default()).unwrap();
             Allocator::init(&mut core).unwrap();
             let mut context = LgtWIPICContext::new(core, system, jvm);
             let graphics = context.alloc_raw(size_of::<LgtGraphicsContext>() as u32).unwrap();
@@ -1180,11 +1185,7 @@ mod tests {
 
     #[test]
     fn process_state_initializes_once_for_the_clet_lifecycle() -> Result<()> {
-        let mut core = ArmCore::new(wie_backend::Options {
-            enable_gdbserver: false,
-            aot: None,
-            profile: None,
-        })?;
+        let mut core = ArmCore::new(wie_backend::Options::default())?;
         Allocator::init(&mut core)?;
 
         init_process_state(&mut core, 240, 320)?;
@@ -1205,11 +1206,7 @@ mod tests {
 
     #[test]
     fn display_properties_update_physical_display_state() -> Result<()> {
-        let mut core = ArmCore::new(wie_backend::Options {
-            enable_gdbserver: false,
-            aot: None,
-            profile: None,
-        })?;
+        let mut core = ArmCore::new(wie_backend::Options::default())?;
         Allocator::init(&mut core)?;
 
         set_display_property(&mut core, &mut (), 0, 0x64, 240, 0).now_or_never().unwrap()?;
@@ -1251,12 +1248,7 @@ mod tests {
     fn screen_geometry_is_stable_before_and_after_raw_pointer_access() -> Result<()> {
         for (use_annunciator, app_y) in [(1, 24u32), (0, 0)] {
             run_jvm_test_with_system(Box::new([]), Box::new(TestPlatform::new()), move |jvm, system| async move {
-                let mut core = ArmCore::new(wie_backend::Options {
-                    enable_gdbserver: false,
-                    aot: None,
-                    profile: None,
-                })
-                .unwrap();
+                let mut core = ArmCore::new(wie_backend::Options::default()).unwrap();
                 Allocator::init(&mut core).unwrap();
                 init_process_state(&mut core, 240, 320).unwrap();
                 set_use_annunciator(&mut core, use_annunciator).unwrap();

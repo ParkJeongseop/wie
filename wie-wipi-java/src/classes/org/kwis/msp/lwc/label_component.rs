@@ -1,43 +1,18 @@
-use alloc::vec;
-
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::JavaMethodProto;
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 use crate::classes::{net::wie::ComponentState, org::kwis::msp::lcdui::Image};
 
 // class org.kwis.msp.lwc.LabelComponent
+#[java_class(name = "org/kwis/msp/lwc/LabelComponent", extends = "org/kwis/msp/lwc/Component")]
 pub struct LabelComponent;
 
+#[java_methods]
 impl LabelComponent {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "org/kwis/msp/lwc/LabelComponent",
-            parent_class: Some("org/kwis/msp/lwc/Component"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<init>", "()V", Self::init, Default::default()),
-                JavaMethodProto::new("<init>", "(Ljava/lang/String;)V", Self::init_with_string, Default::default()),
-                JavaMethodProto::new(
-                    "<init>",
-                    "(Ljava/lang/String;Lorg/kwis/msp/lcdui/Image;)V",
-                    Self::init_with_string_image,
-                    Default::default(),
-                ),
-                JavaMethodProto::new(
-                    "<init>",
-                    "(Ljava/lang/String;Ljava/lang/String;)V",
-                    Self::init_with_string_resource,
-                    Default::default(),
-                ),
-            ],
-            fields: vec![],
-            access_flags: Default::default(),
-        }
-    }
-
+    #[method(constructor)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.LabelComponent::<init>({this:?})");
 
@@ -46,6 +21,7 @@ impl LabelComponent {
         Ok(())
     }
 
+    #[method(constructor)]
     async fn init_with_string(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, str: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.LabelComponent::<init>({this:?}, {str:?})");
 
@@ -55,6 +31,7 @@ impl LabelComponent {
         Ok(())
     }
 
+    #[method(constructor)]
     async fn init_with_string_image(
         jvm: &Jvm,
         _: &mut WieJvmContext,
@@ -70,6 +47,7 @@ impl LabelComponent {
         Ok(())
     }
 
+    #[method(constructor)]
     async fn init_with_string_resource(
         jvm: &Jvm,
         _: &mut WieJvmContext,

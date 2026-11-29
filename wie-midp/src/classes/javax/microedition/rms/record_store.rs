@@ -1,68 +1,25 @@
-use alloc::{borrow::ToOwned, boxed::Box, vec, vec::Vec};
+use alloc::{borrow::ToOwned, boxed::Box, vec::Vec};
 
 use bytemuck::cast_vec;
-
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
 use wie_backend::Database;
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
-use super::{RecordComparator, RecordEnumeration, RecordFilter};
+use crate::classes::javax::microedition::rms::{RecordComparator, RecordEnumeration, RecordFilter};
 
 // class javax.microedition.rms.RecordStore
-pub struct RecordStore;
+#[java_class(name = "javax/microedition/rms/RecordStore", public)]
+pub struct RecordStore {
+    #[field(private)]
+    dbName: ClassInstanceRef<String>,
+}
 
+#[java_methods]
 impl RecordStore {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "javax/microedition/rms/RecordStore",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<init>", "(Ljava/lang/String;)V", Self::init, MethodAccessFlags::PRIVATE),
-                JavaMethodProto::new("addRecord", "([BII)I", Self::add_record, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("deleteRecord", "(I)V", Self::delete_record, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getSizeAvailable", "()I", Self::get_size_available, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getNextRecordID", "()I", Self::get_next_record_id, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getRecord", "(I)[B", Self::get_record, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getRecord", "(I[BI)I", Self::get_record_array, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getRecordSize", "(I)I", Self::get_record_size, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("setRecord", "(I[BII)V", Self::set_record, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getNumRecords", "()I", Self::get_num_records, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("closeRecordStore", "()V", Self::close_record_store, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "enumerateRecords",
-                    "(Ljavax/microedition/rms/RecordFilter;Ljavax/microedition/rms/RecordComparator;Z)Ljavax/microedition/rms/RecordEnumeration;",
-                    Self::enumerate_records,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new(
-                    "openRecordStore",
-                    "(Ljava/lang/String;Z)Ljavax/microedition/rms/RecordStore;",
-                    Self::open_record_store,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "deleteRecordStore",
-                    "(Ljava/lang/String;)V",
-                    Self::delete_record_store,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new(
-                    "listRecordStores",
-                    "()[Ljava/lang/String;",
-                    Self::list_record_stores,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-            ],
-            fields: vec![JavaFieldProto::new("dbName", "Ljava/lang/String;", FieldAccessFlags::PRIVATE)],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(constructor, private)]
     async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, db_name: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.rms.RecordStore::<init>({this:?}, {db_name:?})");
 
@@ -74,6 +31,7 @@ impl RecordStore {
         Ok(())
     }
 
+    #[method(public)]
     async fn add_record(
         jvm: &Jvm,
         context: &mut WieJvmContext,
@@ -86,13 +44,21 @@ impl RecordStore {
 
         let mut database = Self::get_database(jvm, context, &this).await?;
 
-        let data: Vec<i8> = jvm.load_array(&data, offset as _, length as _).await?;
+        let data: Vec<i8> = if data.is_null() {
+            if length != 0 {
+                return Err(jvm.exception("java/lang/NullPointerException", "Record data is null").await);
+            }
+            Vec::new()
+        } else {
+            jvm.load_array(&data, offset as _, length as _).await?
+        };
 
         let id = database.add(&cast_vec(data)).await;
 
         Ok(id as _)
     }
 
+    #[method(public)]
     async fn delete_record(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, record_id: i32) -> JvmResult<()> {
         tracing::debug!("javax.microedition.rms.RecordStore::deleteRecord({this:?}, {record_id})");
 
@@ -104,12 +70,43 @@ impl RecordStore {
         Ok(())
     }
 
+    #[method(public)]
     async fn get_size_available(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::warn!("stub javax.microedition.rms.RecordStore::getSizeAvailable({this:?})");
 
         Ok(1000000 as _)
     }
 
+    #[method(public)]
+    async fn get_name(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<String>> {
+        tracing::debug!("javax.microedition.rms.RecordStore::getName({this:?})");
+
+        jvm.get_field(&this, "javax/microedition/rms/RecordStore", "dbName", "Ljava/lang/String;")
+            .await
+    }
+
+    #[method(public)]
+    async fn get_size(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+        tracing::debug!("javax.microedition.rms.RecordStore::getSize({this:?})");
+
+        let database = Self::get_database(jvm, context, &this).await?;
+
+        let mut size = 0;
+        for record_id in database.get_record_ids().await {
+            size += database.get(record_id).await.map_or(0, |data| data.len());
+        }
+
+        Ok(size as _)
+    }
+
+    #[method(public)]
+    async fn get_last_modified(_jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i64> {
+        tracing::warn!("stub javax.microedition.rms.RecordStore::getLastModified({this:?})");
+
+        Ok(context.system().platform().now().raw() as _)
+    }
+
+    #[method(name = "getNextRecordID", public)]
     async fn get_next_record_id(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.rms.RecordStore::getNextRecordID({this:?})");
 
@@ -120,6 +117,7 @@ impl RecordStore {
         Ok(next_id as _)
     }
 
+    #[method(public)]
     async fn get_record(
         jvm: &Jvm,
         context: &mut WieJvmContext,
@@ -136,6 +134,9 @@ impl RecordStore {
         }
 
         let data = result.unwrap();
+        if data.is_empty() {
+            return Ok(None.into());
+        }
 
         let mut array = jvm.instantiate_array("B", data.len() as _).await?;
         jvm.store_array(&mut array, 0, cast_vec::<u8, i8>(data)).await?;
@@ -143,6 +144,7 @@ impl RecordStore {
         Ok(array.into())
     }
 
+    #[method(name = "getRecord", public)]
     async fn get_record_array(
         jvm: &Jvm,
         context: &mut WieJvmContext,
@@ -167,6 +169,7 @@ impl RecordStore {
         Ok(data_length as _)
     }
 
+    #[method(public)]
     async fn get_record_size(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, record_id: i32) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.rms.RecordStore::getRecordSize({this:?}, {record_id})");
 
@@ -182,6 +185,7 @@ impl RecordStore {
         Ok(data.len() as _)
     }
 
+    #[method(public)]
     async fn set_record(
         jvm: &Jvm,
         context: &mut WieJvmContext,
@@ -193,7 +197,14 @@ impl RecordStore {
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.rms.RecordStore::setRecord({this:?}, {record_id}, {data:?}, {offset}, {length})");
 
-        let data: Vec<i8> = jvm.load_array(&data, offset as _, length as _).await?;
+        let data: Vec<i8> = if data.is_null() {
+            if length != 0 {
+                return Err(jvm.exception("java/lang/NullPointerException", "Record data is null").await);
+            }
+            Vec::new()
+        } else {
+            jvm.load_array(&data, offset as _, length as _).await?
+        };
 
         let mut database = Self::get_database(jvm, context, &this).await?;
         database.set(record_id as _, &cast_vec(data)).await;
@@ -201,6 +212,7 @@ impl RecordStore {
         Ok(())
     }
 
+    #[method(public)]
     async fn get_num_records(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("javax.microedition.rms.RecordStore::getNumRecords({this:?})");
 
@@ -211,33 +223,34 @@ impl RecordStore {
         Ok(count as _)
     }
 
-    async fn close_record_store(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
-        tracing::warn!("stub javax.microedition.rms.RecordStore::closeRecordStore({this:?})");
-
-        Ok(())
-    }
-
+    #[method(public)]
     async fn enumerate_records(
         jvm: &Jvm,
-        _context: &mut WieJvmContext,
+        _: &mut WieJvmContext,
         this: ClassInstanceRef<Self>,
         filter: ClassInstanceRef<RecordFilter>,
         comparator: ClassInstanceRef<RecordComparator>,
         keep_updated: bool,
     ) -> JvmResult<ClassInstanceRef<RecordEnumeration>> {
         tracing::debug!("javax.microedition.rms.RecordStore::enumerateRecords({this:?}, {filter:?}, {comparator:?}, {keep_updated})");
-
-        let enumeration = jvm
+        Ok(jvm
             .new_class(
-                "net/wie/RecordEnumerationImpl",
+                "net/wie/RecordEnumeration",
                 "(Ljavax/microedition/rms/RecordStore;Ljavax/microedition/rms/RecordFilter;Ljavax/microedition/rms/RecordComparator;Z)V",
                 (this, filter, comparator, keep_updated),
             )
-            .await?;
-
-        Ok(enumeration.into())
+            .await?
+            .into())
     }
 
+    #[method(public)]
+    async fn close_record_store(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+        tracing::warn!("stub javax.microedition.rms.RecordStore::closeRecordStore({this:?})");
+
+        Ok(())
+    }
+
+    #[method(public, static)]
     async fn open_record_store(
         jvm: &Jvm,
         context: &mut WieJvmContext,
@@ -246,13 +259,16 @@ impl RecordStore {
     ) -> JvmResult<ClassInstanceRef<Self>> {
         tracing::debug!("javax.microedition.rms.RecordStore::openRecordStore({name:?}, {create:?})");
 
-        if !create {
-            let name = JavaLangString::to_rust_string(jvm, &name).await?;
-            let system = context.system();
-            let pid = system.pid().to_owned();
-            if !system.platform().database_repository().exists(&name, &pid).await {
-                return Err(jvm.exception("javax/microedition/rms/RecordStoreNotFoundException", &name).await);
-            }
+        let db_name = JavaLangString::to_rust_string(jvm, &name).await?;
+        let system = context.system();
+        let pid = system.pid().to_owned();
+        let repository = system.platform().database_repository();
+        if create {
+            repository.create(&db_name, &pid).await;
+        } else if !repository.exists(&db_name, &pid).await {
+            return Err(jvm
+                .exception("javax/microedition/rms/RecordStoreNotFoundException", "Record store not found")
+                .await);
         }
 
         let store = jvm
@@ -262,6 +278,7 @@ impl RecordStore {
         Ok(store.into())
     }
 
+    #[method(public, static)]
     async fn delete_record_store(jvm: &Jvm, context: &mut WieJvmContext, name: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("javax.microedition.rms.RecordStore::deleteRecordStore({name:?})");
 
@@ -275,6 +292,7 @@ impl RecordStore {
         Ok(())
     }
 
+    #[method(public, static)]
     async fn list_record_stores(jvm: &Jvm, _context: &mut WieJvmContext) -> JvmResult<ClassInstanceRef<Array<String>>> {
         tracing::warn!("stub javax.microedition.rms.RecordStore::listRecordStores()");
 
@@ -284,7 +302,7 @@ impl RecordStore {
     }
 
     pub async fn get_database(jvm: &Jvm, context: &mut WieJvmContext, this: &ClassInstanceRef<Self>) -> JvmResult<Box<dyn Database>> {
-        let db_name = jvm
+        let db_name: ClassInstanceRef<String> = jvm
             .get_field(this, "javax/microedition/rms/RecordStore", "dbName", "Ljava/lang/String;")
             .await?;
         let db_name_str = JavaLangString::to_rust_string(jvm, &db_name).await?;
@@ -307,10 +325,10 @@ mod test {
 
     use crate::get_protos;
 
-    use super::RecordStore;
+    use super::{RecordComparator, RecordEnumeration, RecordFilter, RecordStore};
 
     #[test]
-    fn delete_record_removes_record_and_rejects_unknown_id() -> Result<()> {
+    fn empty_records_can_be_updated_and_deleted() -> Result<()> {
         run_jvm_test(Box::new([get_protos().into()]), |jvm| async move {
             let name: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "delete-record").await?.into();
             let store: ClassInstanceRef<RecordStore> = jvm
@@ -322,18 +340,79 @@ mod test {
                 )
                 .await?;
 
-            let mut data = jvm.instantiate_array("B", 2).await?;
-            jvm.store_array(&mut data, 0, [1i8, 2]).await?;
             let record_id: i32 = jvm
-                .invoke_virtual(&store, "javax/microedition/rms/RecordStore", "addRecord", "([BII)I", (data, 0, 2))
+                .invoke_virtual(
+                    &store,
+                    "javax/microedition/rms/RecordStore",
+                    "addRecord",
+                    "([BII)I",
+                    (ClassInstanceRef::<Array<i8>>::from(None), 0, 0),
+                )
                 .await?;
             assert_eq!(record_id, 1);
+            let empty: ClassInstanceRef<Array<i8>> = jvm
+                .invoke_virtual(&store, "javax/microedition/rms/RecordStore", "getRecord", "(I)[B", (record_id,))
+                .await?;
+            assert!(empty.is_null());
+
+            let mut data = jvm.instantiate_array("B", 2).await?;
+            jvm.store_array(&mut data, 0, [1i8, 2]).await?;
+            let _: () = jvm
+                .invoke_virtual(
+                    &store,
+                    "javax/microedition/rms/RecordStore",
+                    "setRecord",
+                    "(I[BII)V",
+                    (record_id, data, 0, 2),
+                )
+                .await?;
+            let loaded: ClassInstanceRef<Array<i8>> = jvm
+                .invoke_virtual(&store, "javax/microedition/rms/RecordStore", "getRecord", "(I)[B", (record_id,))
+                .await?;
+            assert_eq!(jvm.load_array::<i8>(&loaded, 0, 2).await?, [1, 2]);
+            assert_eq!(
+                jvm.invoke_virtual::<_, i32>(&store, "javax/microedition/rms/RecordStore", "getSize", "()I", ())
+                    .await?,
+                2
+            );
+            let store_name: ClassInstanceRef<String> = jvm
+                .invoke_virtual(&store, "javax/microedition/rms/RecordStore", "getName", "()Ljava/lang/String;", ())
+                .await?;
+            assert_eq!(JavaLangString::to_rust_string(&jvm, &store_name).await?, "delete-record");
+
+            let _: () = jvm
+                .invoke_virtual(
+                    &store,
+                    "javax/microedition/rms/RecordStore",
+                    "setRecord",
+                    "(I[BII)V",
+                    (record_id, ClassInstanceRef::<Array<i8>>::from(None), 0, 0),
+                )
+                .await?;
+            assert_eq!(
+                jvm.invoke_virtual::<_, i32>(&store, "javax/microedition/rms/RecordStore", "getRecordSize", "(I)I", (record_id,))
+                    .await?,
+                0
+            );
 
             let count: i32 = jvm
                 .invoke_virtual(&store, "javax/microedition/rms/RecordStore", "getNumRecords", "()I", ())
                 .await?;
             assert_eq!(count, 1);
 
+            let snapshot: ClassInstanceRef<RecordEnumeration> = jvm
+                .invoke_virtual(
+                    &store,
+                    "javax/microedition/rms/RecordStore",
+                    "enumerateRecords",
+                    "(Ljavax/microedition/rms/RecordFilter;Ljavax/microedition/rms/RecordComparator;Z)Ljavax/microedition/rms/RecordEnumeration;",
+                    (
+                        ClassInstanceRef::<RecordFilter>::from(None),
+                        ClassInstanceRef::<RecordComparator>::from(None),
+                        false,
+                    ),
+                )
+                .await?;
             let _: () = jvm
                 .invoke_virtual(&store, "javax/microedition/rms/RecordStore", "deleteRecord", "(I)V", (record_id,))
                 .await?;
@@ -341,6 +420,22 @@ mod test {
                 .invoke_virtual(&store, "javax/microedition/rms/RecordStore", "getNumRecords", "()I", ())
                 .await?;
             assert_eq!(count, 0);
+
+            assert_eq!(
+                jvm.invoke_virtual::<_, i32>(&snapshot, "javax/microedition/rms/RecordEnumeration", "nextRecordId", "()I", ())
+                    .await?,
+                record_id
+            );
+            let _: () = jvm
+                .invoke_virtual(&snapshot, "javax/microedition/rms/RecordEnumeration", "reset", "()V", ())
+                .await?;
+            let stale: JvmResult<ClassInstanceRef<Array<i8>>> = jvm
+                .invoke_virtual(&snapshot, "javax/microedition/rms/RecordEnumeration", "nextRecord", "()[B", ())
+                .await;
+            let Err(JavaError::JavaException(exception)) = stale else {
+                panic!("deleted snapshot record lookup succeeded")
+            };
+            assert!(jvm.is_instance(&*exception, "javax/microedition/rms/InvalidRecordIDException"));
 
             let deleted: JvmResult<ClassInstanceRef<Array<i8>>> = jvm
                 .invoke_virtual(&store, "javax/microedition/rms/RecordStore", "getRecord", "(I)[B", (record_id,))
@@ -357,6 +452,20 @@ mod test {
                 panic!("unknown record deletion succeeded");
             };
             assert!(jvm.is_instance(&*exception, "javax/microedition/rms/InvalidRecordIDException"));
+            let _: () = jvm
+                .invoke_virtual(&snapshot, "javax/microedition/rms/RecordEnumeration", "rebuild", "()V", ())
+                .await?;
+            assert_eq!(
+                jvm.invoke_virtual::<_, i32>(&snapshot, "javax/microedition/rms/RecordEnumeration", "numRecords", "()I", ())
+                    .await?,
+                0
+            );
+            for method in ["hasNextElement", "hasPreviousElement"] {
+                assert!(
+                    !jvm.invoke_virtual::<_, bool>(&snapshot, "javax/microedition/rms/RecordEnumeration", method, "()Z", ())
+                        .await?
+                );
+            }
 
             Ok(())
         })

@@ -1,14 +1,13 @@
-use alloc::{string::String, vec, vec::Vec};
+use alloc::{string::String, vec::Vec};
 
 use jvm::{Array, ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::{
     lang::{Object, String as JavaString},
     util::Hashtable,
 };
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 use crate::classes::{
     net::wie::{ComponentState, WIPIKeyCode},
@@ -48,28 +47,17 @@ const PADDING: i32 = 3;
 // placed itself are drawn, where it placed them. The card of each shown shell is kept in a static
 // table rather than on the shell, because titles subclass shells and lay their own fields out
 // after the SDK's.
-pub struct ShellCard;
+#[java_class(name = "net/wie/ShellCard", extends = "org/kwis/msp/lcdui/Card", public)]
+pub struct ShellCard {
+    #[field(private)]
+    shell: ClassInstanceRef<ShellComponent>,
+    #[field(private, static)]
+    cards: ClassInstanceRef<Hashtable>,
+}
 
+#[java_methods]
 impl ShellCard {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "net/wie/ShellCard",
-            parent_class: Some("org/kwis/msp/lcdui/Card"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<init>", "(Lorg/kwis/msp/lwc/ShellComponent;)V", Self::init, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("paint", "(Lorg/kwis/msp/lcdui/Graphics;)V", Self::paint, MethodAccessFlags::PROTECTED),
-                JavaMethodProto::new("keyNotify", "(II)Z", Self::key_notify, MethodAccessFlags::PROTECTED),
-                JavaMethodProto::new("showNotify", "(Z)V", Self::show_notify, MethodAccessFlags::PROTECTED),
-            ],
-            fields: vec![
-                JavaFieldProto::new("shell", "Lorg/kwis/msp/lwc/ShellComponent;", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("cards", "Ljava/util/Hashtable;", FieldAccessFlags::PRIVATE | FieldAccessFlags::STATIC),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(constructor, public)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, shell: ClassInstanceRef<ShellComponent>) -> JvmResult<()> {
         tracing::debug!("net.wie.ShellCard::<init>({this:?}, {shell:?})");
 
@@ -80,6 +68,7 @@ impl ShellCard {
         Ok(())
     }
 
+    #[method(protected)]
     async fn paint(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
         tracing::debug!("net.wie.ShellCard::paint({this:?}, {graphics:?})");
 
@@ -101,6 +90,7 @@ impl ShellCard {
         Self::paint_components(jvm, &this, &shell, &graphics, false).await
     }
 
+    #[method(protected)]
     async fn key_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, r#type: i32, key: i32) -> JvmResult<bool> {
         tracing::debug!("net.wie.ShellCard::keyNotify({this:?}, {type}, {key})");
 
@@ -122,6 +112,7 @@ impl ShellCard {
         Ok(true)
     }
 
+    #[method(protected)]
     async fn show_notify(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, shown: bool) -> JvmResult<()> {
         tracing::debug!("net.wie.ShellCard::showNotify({this:?}, {shown})");
 

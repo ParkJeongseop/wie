@@ -1,92 +1,114 @@
-use alloc::vec;
+use jvm::{ClassInstanceRef, Jvm, Result};
+use jvm_class_proto::{java_class, java_methods};
+use rustjava_runtime::classes::java::lang::String;
 
-use jvm_class_proto::JavaMethodProto;
-use jvm_types::{ClassAccessFlags, MethodAccessFlags};
-
-use wie_jvm_support::WieJavaClassProto;
+use wie_jvm_support::WieJvmContext;
 
 // interface javax.microedition.io.HttpConnection
+#[java_class(
+    name = "javax/microedition/io/HttpConnection",
+    implements("javax/microedition/io/ContentConnection"),
+    public,
+    interface,
+    abstract
+)]
 pub struct HttpConnection;
 
+#[java_methods]
 impl HttpConnection {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "javax/microedition/io/HttpConnection",
-            parent_class: None,
-            interfaces: vec!["javax/microedition/io/ContentConnection"],
-            methods: vec![
-                JavaMethodProto::new_abstract("getURL", "()Ljava/lang/String;", MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT),
-                JavaMethodProto::new_abstract(
-                    "getProtocol",
-                    "()Ljava/lang/String;",
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT,
-                ),
-                JavaMethodProto::new_abstract("getHost", "()Ljava/lang/String;", MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT),
-                JavaMethodProto::new_abstract("getFile", "()Ljava/lang/String;", MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT),
-                JavaMethodProto::new_abstract("getRef", "()Ljava/lang/String;", MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT),
-                JavaMethodProto::new_abstract(
-                    "getQuery",
-                    "()Ljava/lang/String;",
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT,
-                ),
-                JavaMethodProto::new_abstract("getPort", "()I", MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT),
-                JavaMethodProto::new_abstract(
-                    "getRequestMethod",
-                    "()Ljava/lang/String;",
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT,
-                ),
-                JavaMethodProto::new_abstract(
-                    "setRequestMethod",
-                    "(Ljava/lang/String;)V",
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT,
-                ),
-                JavaMethodProto::new_abstract(
-                    "getRequestProperty",
-                    "(Ljava/lang/String;)Ljava/lang/String;",
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT,
-                ),
-                JavaMethodProto::new_abstract(
-                    "setRequestProperty",
-                    "(Ljava/lang/String;Ljava/lang/String;)V",
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT,
-                ),
-                JavaMethodProto::new_abstract("getResponseCode", "()I", MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT),
-                JavaMethodProto::new_abstract(
-                    "getResponseMessage",
-                    "()Ljava/lang/String;",
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT,
-                ),
-                JavaMethodProto::new_abstract("getExpiration", "()J", MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT),
-                JavaMethodProto::new_abstract("getDate", "()J", MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT),
-                JavaMethodProto::new_abstract("getLastModified", "()J", MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT),
-                JavaMethodProto::new_abstract(
-                    "getHeaderField",
-                    "(Ljava/lang/String;)Ljava/lang/String;",
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT,
-                ),
-                JavaMethodProto::new_abstract(
-                    "getHeaderFieldInt",
-                    "(Ljava/lang/String;I)I",
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT,
-                ),
-                JavaMethodProto::new_abstract(
-                    "getHeaderFieldDate",
-                    "(Ljava/lang/String;J)J",
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT,
-                ),
-                JavaMethodProto::new_abstract(
-                    "getHeaderField",
-                    "(I)Ljava/lang/String;",
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT,
-                ),
-                JavaMethodProto::new_abstract(
-                    "getHeaderFieldKey",
-                    "(I)Ljava/lang/String;",
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT,
-                ),
-            ],
-            fields: vec![],
-            access_flags: ClassAccessFlags::PUBLIC | ClassAccessFlags::INTERFACE | ClassAccessFlags::ABSTRACT,
-        }
-    }
+    #[method(name = "getURL", public)]
+    async fn get_url(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<ClassInstanceRef<String>>;
+
+    #[method(public)]
+    async fn get_protocol(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<ClassInstanceRef<String>>;
+
+    #[method(public)]
+    async fn get_host(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<ClassInstanceRef<String>>;
+
+    #[method(public)]
+    async fn get_file(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<ClassInstanceRef<String>>;
+
+    #[method(public)]
+    async fn get_ref(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<ClassInstanceRef<String>>;
+
+    #[method(public)]
+    async fn get_query(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<ClassInstanceRef<String>>;
+
+    #[method(public)]
+    async fn get_port(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<i32>;
+
+    #[method(public)]
+    async fn get_request_method(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<ClassInstanceRef<String>>;
+
+    #[method(public)]
+    async fn set_request_method(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, method: ClassInstanceRef<String>) -> Result<()>;
+
+    #[method(public)]
+    async fn get_request_property(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        key: ClassInstanceRef<String>,
+    ) -> Result<ClassInstanceRef<String>>;
+
+    #[method(public)]
+    async fn set_request_property(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        key: ClassInstanceRef<String>,
+        value: ClassInstanceRef<String>,
+    ) -> Result<()>;
+
+    #[method(public)]
+    async fn get_response_code(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<i32>;
+
+    #[method(public)]
+    async fn get_response_message(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<ClassInstanceRef<String>>;
+
+    #[method(public)]
+    async fn get_expiration(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<i64>;
+
+    #[method(public)]
+    async fn get_date(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<i64>;
+
+    #[method(public)]
+    async fn get_last_modified(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<i64>;
+
+    #[method(public)]
+    async fn get_header_field(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        name: ClassInstanceRef<String>,
+    ) -> Result<ClassInstanceRef<String>>;
+
+    #[method(public)]
+    async fn get_header_field_int(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        name: ClassInstanceRef<String>,
+        default: i32,
+    ) -> Result<i32>;
+
+    #[method(public)]
+    async fn get_header_field_date(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        name: ClassInstanceRef<String>,
+        default: i64,
+    ) -> Result<i64>;
+
+    #[method(name = "getHeaderField", public)]
+    async fn get_header_field_by_index(
+        jvm: &Jvm,
+        _: &mut WieJvmContext,
+        this: ClassInstanceRef<Self>,
+        index: i32,
+    ) -> Result<ClassInstanceRef<String>>;
+
+    #[method(public)]
+    async fn get_header_field_key(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, index: i32) -> Result<ClassInstanceRef<String>>;
 }

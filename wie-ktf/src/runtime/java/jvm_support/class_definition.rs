@@ -5,9 +5,9 @@ use core::{
     ops::{Deref, DerefMut},
 };
 
-use jvm::{ClassDefinition, ClassInstance, Field, JavaType, JavaValue, Jvm, Method, Result as JvmResult};
+use jvm::{ClassDefinition, ClassInstance, Field, JavaValue, Jvm, Method, Result as JvmResult};
 use jvm_class_proto::JavaClassProto;
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_types::{ClassAccessFlags, FieldAccessFlags, JavaType, MethodAccessFlags};
 use wipi_types::ktf::java::{
     JavaClass as RawJavaClass, JavaClassDescriptor as RawJavaClassDescriptor, JavaFieldDefinition as RawJavaField,
     JavaMethodDefinition as RawJavaMethod,
@@ -23,8 +23,8 @@ use wie_util::{
 use crate::runtime::java::JavaSvcFunctions;
 
 use super::{
-    KtfJvmWord, Result, class_instance::JavaClassInstance, field::JavaField, method::JavaMethod, name::JavaFullName, value::JavaValueCodec,
-    vtable::JavaVtable,
+    KtfJvmSupport, KtfJvmWord, Result, class_instance::JavaClassInstance, field::JavaField, method::JavaMethod, name::JavaFullName,
+    value::JavaValueCodec, vtable::JavaVtable,
 };
 
 #[derive(Clone)]
@@ -75,11 +75,11 @@ impl JavaClassDefinition {
 
         let field_offset_base: u32 = if let Some(x) = &parent_class { x.field_size()? as _ } else { 0 };
 
-        let ptr_raw = Allocator::alloc(core, size_of::<RawJavaClass>() as u32)?;
+        let ptr_raw = KtfJvmSupport::alloc_class(core)?;
 
         let mut methods = Vec::new();
         for method in proto.methods.into_iter() {
-            let method = JavaMethod::new(core, jvm, ptr_raw, method, context.clone(), java_functions.clone())?;
+            let method = JavaMethod::new(core, jvm, ptr_raw, proto.name, method, context.clone(), java_functions.clone())?;
 
             methods.push(method.ptr_raw);
         }
@@ -138,7 +138,7 @@ impl JavaClassDefinition {
                 ptr_descriptor,
                 ptr_vtable: 0,
                 vtable_count: 0,
-                unk_flag: 8,
+                unk_flag: 0,
             },
         )?;
 
@@ -278,25 +278,6 @@ impl JavaClassDefinition {
     /// Passes over the field table once for the instance fields `names` gives as (name, descriptor). `take` is
     /// handed the place in `names` of each one met and its record, and tells whether that place was still
     /// open; the pass ends when every place is taken.
-    pub fn visit_instance_fields(&self, names: &[(&str, &str)], mut take: impl FnMut(usize, &RawJavaField) -> Result<bool>) -> Result<()> {
-        let Some(ptr_fields) = self.ptr_fields()? else {
-            return Ok(());
-        };
-        let mut missing = names.len();
-        self.find_member(ptr_fields, |ptr_field| {
-            let raw: RawJavaField = read_generic(&self.core, ptr_field)?;
-            if !FieldAccessFlags::from_bits_truncate(raw.access_flags as _).contains(FieldAccessFlags::STATIC)
-                && let Some(index) = JavaFullName::position(&self.core, raw.ptr_name, names)?
-                && take(index, &raw)?
-            {
-                missing -= 1;
-            }
-            Ok(missing == 0)
-        })?;
-
-        Ok(())
-    }
-
     /// The field table, which an array class has an element type in place of.
     fn ptr_fields(&self) -> Result<Option<u32>> {
         let raw: RawJavaClass = read_generic(&self.core, self.ptr_raw)?;
@@ -334,30 +315,12 @@ impl JavaClassDefinition {
             cursor += (count * size_of::<u32>()) as u32;
         }
     }
-
-    pub fn read_static_field(&self, field: &JavaField) -> Result<KtfJvmWord> {
-        let address = field.static_address()?;
-        let result: KtfJvmWord = read_generic(&self.core, address)?;
-
-        Ok(result as _)
-    }
-
-    pub fn write_static_field(&mut self, field: &JavaField, value: KtfJvmWord) -> Result<()> {
-        let address = field.static_address()?;
-
-        write_generic(&mut self.core, address, value)
-    }
 }
 
 #[async_trait::async_trait]
 impl ClassDefinition for JavaClassDefinition {
     fn name(&self) -> Cow<'_, str> {
         self.name().unwrap().into()
-    }
-
-    fn is_same(&self, other: &dyn ClassDefinition) -> bool {
-        // One class record is one class; only records apart are told by the names they carry.
-        other.as_any().downcast_ref::<Self>().is_some_and(|other| other.ptr_raw == self.ptr_raw) || self.name().unwrap() == other.name()
     }
 
     fn super_class_name(&self) -> Option<String> {
@@ -409,17 +372,33 @@ impl ClassDefinition for JavaClassDefinition {
 
     fn get_static_field(&self, field: &dyn Field) -> JvmResult<JavaValue> {
         let field = field.as_any().downcast_ref::<JavaField>().unwrap();
-        let value = self.read_static_field(field).unwrap();
+        let address = field.static_address().unwrap();
+        let codec = JavaValueCodec::new(&self.core);
 
         let r#type = JavaType::parse(field.name().unwrap().descriptor());
-        Ok(JavaValueCodec::new(&self.core).decode_word(value, &r#type))
+        if matches!(r#type, JavaType::Long | JavaType::Double) {
+            let [value, value_high]: [KtfJvmWord; 2] = read_generic(&self.core, address).unwrap();
+
+            Ok(codec.decode_wide(value, value_high, &r#type))
+        } else {
+            let value: KtfJvmWord = read_generic(&self.core, address).unwrap();
+
+            Ok(codec.decode_word(value, &r#type))
+        }
     }
 
     fn put_static_field(&mut self, field: &dyn Field, value: JavaValue) -> JvmResult<()> {
         let field = field.as_any().downcast_ref::<JavaField>().unwrap();
-        let value = JavaValueCodec::new(&self.core).encode_word(&value);
+        let address = field.static_address().unwrap();
+        let codec = JavaValueCodec::new(&self.core);
 
-        self.write_static_field(field, value as _).unwrap();
+        if matches!(value, JavaValue::Long(_) | JavaValue::Double(_)) {
+            let (value, value_high) = codec.encode_wide(&value);
+
+            write_generic(&mut self.core, address, [value, value_high]).unwrap();
+        } else {
+            write_generic(&mut self.core, address, codec.encode_word(&value)).unwrap();
+        }
 
         Ok(())
     }

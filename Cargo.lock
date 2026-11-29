@@ -41,9 +41,9 @@ dependencies = [
 
 [[package]]
 name = "actix-http"
-version = "3.19.0"
+version = "3.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b796ba3c974e5133f6ca1a2c4e97c5941ea1a46d202df83344afaa18219f1a62"
+checksum = "50f98f47b03911915aa3f0b856749aa3d3915033afabb295ab6ac5ff3b8bd5c1"
 dependencies = [
  "actix-codec",
  "actix-service",
@@ -131,9 +131,9 @@ dependencies = [
 
 [[package]]
 name = "actix-web"
-version = "4.18.1"
+version = "4.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81f8da0d2ae4200dde8773d72ba47a65c220b251ba7b9248db5bd263c247e959"
+checksum = "acd6966acfcc7b66b37bdeea7d11665d5accac89333767e1784d2cecd33984e7"
 dependencies = [
  "actix-codec",
  "actix-http",
@@ -373,9 +373,9 @@ checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
 name = "arm32_cpu"
-version = "0.1.2"
+version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c486154d790793acc6f6e881956512bc78fadbd7a7ace8f4be41eba95f9c55a"
+checksum = "587b809ff855074d6cc3314f04320e75ef038e752cf89f73dc6c8888492fadf1"
 dependencies = [
  "log",
 ]
@@ -424,9 +424,9 @@ dependencies = [
 
 [[package]]
 name = "async-executor"
-version = "1.14.0"
+version = "1.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c96bf972d85afc50bf5ab8fe2d54d1586b4e0b46c97c50a0c9e71e2f7bcd812a"
+checksum = "f426a31126c735126297bc5ea7a521263c9faff4f63ca415267ee625651c4f37"
 dependencies = [
  "async-task",
  "concurrent-queue",
@@ -449,7 +449,7 @@ dependencies = [
  "futures-lite",
  "parking",
  "polling",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "slab",
  "windows-sys 0.61.2",
 ]
@@ -480,7 +480,7 @@ dependencies = [
  "cfg-if",
  "event-listener",
  "futures-lite",
- "rustix 1.1.5",
+ "rustix 1.1.6",
 ]
 
 [[package]]
@@ -506,7 +506,7 @@ dependencies = [
  "cfg-if",
  "futures-core",
  "futures-io",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "signal-hook-registry",
  "slab",
  "windows-sys 0.61.2",
@@ -983,8 +983,8 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "classfile"
-version = "0.4.1"
-source = "git+https://github.com/ParkJeongseop/RustJava.git?rev=380de5e#380de5efe3bd95f7dc33878155f016177f1a15cf"
+version = "0.7.0"
+source = "git+https://github.com/ParkJeongseop/RustJava.git?rev=4505f82#4505f823da134037f6e131396e6d974be380fdbb"
 dependencies = [
  "jvm-types",
  "nom",
@@ -1805,7 +1805,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "51a91c9b32ac4e8105dec255e849e0d66e27d7c34d184364fb93e469db08f690"
 dependencies = [
  "drm-sys",
- "rustix 1.1.5",
+ "rustix 1.1.6",
 ]
 
 [[package]]
@@ -2058,6 +2058,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "filetime"
+version = "0.2.29"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c287a33c7f0a620c38e641e7f60827713987b3c0f26e8ddc9462cc69cf75759"
+dependencies = [
+ "cfg-if",
+ "libc",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2127,9 +2137,9 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "form_urlencoded"
-version = "1.2.2"
+version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
 ]
@@ -2396,7 +2406,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
 dependencies = [
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "windows-link",
 ]
 
@@ -2792,9 +2802,11 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "socket2",
+ "system-configuration",
  "tokio",
  "tower-service",
  "tracing",
+ "windows-registry",
 ]
 
 [[package]]
@@ -3072,14 +3084,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b2b005715dcbeb0089a3c0dab99f2ff1cc3b2525323552703d648585d342a383"
 dependencies = [
  "defmt",
- "jiff-core",
- "jiff-static",
+ "jiff-core 0.1.1",
+ "jiff-static 0.2.38",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
  "windows-link",
+]
+
+[[package]]
+name = "jiff"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c5e77cbfb9fff4798e283c2d69dff39fc2c45e7da017e5ce95b654e46ea41236"
+dependencies = [
+ "jiff-core 1.0.1",
+ "jiff-static 1.0.2",
+ "portable-atomic",
+ "portable-atomic-util",
 ]
 
 [[package]]
@@ -3093,15 +3117,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "jiff-core"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6b46a105a9874634dd96231021526bf24ca04955a5998c59a9c7666e634b7b8"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "jiff-static"
 version = "0.2.38"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cc9817253cf7c7ee4684451bd327e88d6f3658014e54a29198625590650695c"
 dependencies = [
- "jiff-core",
+ "jiff-core 0.1.1",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9067a0b23e5be3147d56b2dcf652b18e6b1364caca93fb157653b6fbcab23a9"
+dependencies = [
+ "jiff-core 1.0.1",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
 ]
 
 [[package]]
@@ -3255,8 +3300,8 @@ dependencies = [
 
 [[package]]
 name = "jvm"
-version = "0.4.1"
-source = "git+https://github.com/ParkJeongseop/RustJava.git?rev=380de5e#380de5efe3bd95f7dc33878155f016177f1a15cf"
+version = "0.7.0"
+source = "git+https://github.com/ParkJeongseop/RustJava.git?rev=4505f82#4505f823da134037f6e131396e6d974be380fdbb"
 dependencies = [
  "anyhow",
  "async-recursion",
@@ -3267,15 +3312,14 @@ dependencies = [
  "event-listener",
  "hashbrown 0.17.1",
  "jvm-types",
- "nom",
- "parking_lot",
+ "parking_lot 0.13.0",
  "tracing",
 ]
 
 [[package]]
 name = "jvm-bytecode"
-version = "0.4.1"
-source = "git+https://github.com/ParkJeongseop/RustJava.git?rev=380de5e#380de5efe3bd95f7dc33878155f016177f1a15cf"
+version = "0.7.0"
+source = "git+https://github.com/ParkJeongseop/RustJava.git?rev=4505f82#4505f823da134037f6e131396e6d974be380fdbb"
 dependencies = [
  "async-recursion",
  "async-trait",
@@ -3285,25 +3329,37 @@ dependencies = [
  "jvm",
  "jvm-class-proto",
  "jvm-types",
- "parking_lot",
+ "once_cell",
+ "parking_lot 0.13.0",
  "tracing",
 ]
 
 [[package]]
 name = "jvm-class-proto"
-version = "0.4.1"
-source = "git+https://github.com/ParkJeongseop/RustJava.git?rev=380de5e#380de5efe3bd95f7dc33878155f016177f1a15cf"
+version = "0.7.0"
+source = "git+https://github.com/ParkJeongseop/RustJava.git?rev=4505f82#4505f823da134037f6e131396e6d974be380fdbb"
 dependencies = [
  "async-trait",
  "dyn-clone",
  "jvm",
+ "jvm-class-proto-macros",
  "jvm-types",
 ]
 
 [[package]]
+name = "jvm-class-proto-macros"
+version = "0.7.0"
+source = "git+https://github.com/ParkJeongseop/RustJava.git?rev=4505f82#4505f823da134037f6e131396e6d974be380fdbb"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
 name = "jvm-types"
-version = "0.4.1"
-source = "git+https://github.com/ParkJeongseop/RustJava.git?rev=380de5e#380de5efe3bd95f7dc33878155f016177f1a15cf"
+version = "0.7.0"
+source = "git+https://github.com/ParkJeongseop/RustJava.git?rev=4505f82#4505f823da134037f6e131396e6d974be380fdbb"
 dependencies = [
  "bitflags 2.13.2",
 ]
@@ -3415,9 +3471,9 @@ dependencies = [
 
 [[package]]
 name = "libsqlite3-sys"
-version = "0.38.2"
+version = "0.39.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1d20bef17f513b9b3004532233187769cd072d790971f4e4da0e346eb6401e8"
+checksum = "14a5f01b87b92705d07b433c06f96cbc764637d81a0bffb5734ce17cf0f9a2b3"
 dependencies = [
  "cc",
  "pkg-config",
@@ -3465,6 +3521,15 @@ name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
+dependencies = [
+ "scopeguard",
+]
+
+[[package]]
+name = "lock_api"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65d91b22da179613dcf4d6ec8349563f52a363f6849e03b00dd0a185ec4a59af"
 dependencies = [
  "scopeguard",
 ]
@@ -3570,7 +3635,7 @@ dependencies = [
  "libc",
  "log",
  "ndk-context",
- "parking_lot",
+ "parking_lot 0.12.5",
  "wasm-bindgen",
  "web-sys",
  "windows",
@@ -3587,6 +3652,12 @@ name = "mime"
 version = "0.3.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6877bb514081ee2a7ff5ef9de3281f14a4dd4bceac4c09388074a6b5df8a139a"
+
+[[package]]
+name = "minisign-verify"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "871285dc19d8d0ebe0eef3d0e99a205f2a71363b122632cbbfa4a6c370a960ce"
 
 [[package]]
 name = "miniz_oxide"
@@ -4169,6 +4240,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-osa-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f112d1746737b0da274ef79a23aac283376f335f4095a083a267a082f21db0c0"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-quartz-core"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4379,6 +4462,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "osakit"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "732c71caeaa72c065bb69d7ea08717bd3f4863a4f451402fc9513e29dbd5261b"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "objc2-osa-kit",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "owned_ttf_parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4424,8 +4521,18 @@ version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
 dependencies = [
- "lock_api",
- "parking_lot_core",
+ "lock_api 0.4.14",
+ "parking_lot_core 0.9.12",
+]
+
+[[package]]
+name = "parking_lot"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9cf937ca4e1d0b7578784559063422fc39ae7c5a00f02471f2614d5486fd226"
+dependencies = [
+ "lock_api 0.5.0",
+ "parking_lot_core 0.10.0",
 ]
 
 [[package]]
@@ -4437,6 +4544,18 @@ dependencies = [
  "cfg-if",
  "libc",
  "redox_syscall 0.5.18",
+ "smallvec",
+ "windows-link",
+]
+
+[[package]]
+name = "parking_lot_core"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cfff060068cc18aa7815010fcaf80c68c7fb9e85fc7f5c0f9bf142c21d19826"
+dependencies = [
+ "libc",
+ "redox_syscall 0.9.5",
  "smallvec",
  "windows-link",
 ]
@@ -4591,7 +4710,7 @@ dependencies = [
  "concurrent-queue",
  "hermit-abi",
  "pin-project-lite",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "windows-sys 0.61.2",
 ]
 
@@ -5064,9 +5183,9 @@ checksum = "fae8ee26b0371a29a77d2b2d6b3ae13aa81def6f9bf1b1b92a32d279a5e709b7"
 
 [[package]]
 name = "rusqlite"
-version = "0.40.2"
+version = "0.41.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23f2a97da3e3873c73cb2a2e71b35c40ff95e0b1eefa8d72d8499a6928c3b5b3"
+checksum = "da9bba6f3506135e120a6586df05be18b48d18896600646a4bec8f993d91a594"
 dependencies = [
  "bitflags 2.13.2",
  "fallible-iterator",
@@ -5111,9 +5230,9 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.5"
+version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "891efababe418670775f199f0d233d84843c227a0949a883ce15b37c78d6629d"
+checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
 dependencies = [
  "bitflags 2.13.2",
  "errno",
@@ -5124,20 +5243,20 @@ dependencies = [
 
 [[package]]
 name = "rustjava-runtime"
-version = "0.4.1"
-source = "git+https://github.com/ParkJeongseop/RustJava.git?rev=380de5e#380de5efe3bd95f7dc33878155f016177f1a15cf"
+version = "0.7.0"
+source = "git+https://github.com/ParkJeongseop/RustJava.git?rev=4505f82#4505f823da134037f6e131396e6d974be380fdbb"
 dependencies = [
  "async-trait",
  "bytemuck",
- "chrono",
  "dyn-clone",
  "encoding_rs",
  "hashbrown 0.17.1",
+ "jiff 1.0.2",
  "jvm",
  "jvm-class-proto",
  "jvm-types",
  "libm",
- "parking_lot",
+ "parking_lot 0.13.0",
  "percent-encoding",
  "regex",
  "tracing",
@@ -5633,7 +5752,7 @@ dependencies = [
  "hex",
  "indexmap 1.9.3",
  "indexmap 2.14.2",
- "jiff",
+ "jiff 0.2.38",
  "schemars 0.9.0",
  "schemars 1.2.3",
  "serde_core",
@@ -5844,7 +5963,7 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "raw-window-handle",
  "redox_syscall 0.5.18",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "tiny-xlib",
  "tracing",
  "wasm-bindgen",
@@ -5913,7 +6032,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a18596f8c785a729f2819c0f6a7eae6ebeebdfffbfe4214ae6b087f690e31901"
 dependencies = [
  "new_debug_unreachable",
- "parking_lot",
+ "parking_lot 0.12.5",
  "phf_shared",
  "precomputed-hash",
 ]
@@ -6153,6 +6272,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "system-configuration"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a13f3d0daba03132c0aa9767f98351b3488edc2c100cda2d2ec2b04f3d8d3c8b"
+dependencies = [
+ "bitflags 2.13.2",
+ "core-foundation 0.9.4",
+ "system-configuration-sys",
+]
+
+[[package]]
+name = "system-configuration-sys"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e1d1b10ced5ca923a1fcb8d03e96b8d3268065d724548c0211415ff6ac6bac4"
+dependencies = [
+ "core-foundation-sys",
+ "libc",
+]
+
+[[package]]
 name = "system-deps"
 version = "6.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6193,7 +6333,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-ui-kit 0.3.2",
- "parking_lot",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "raw-window-handle",
  "tao-macros",
@@ -6214,6 +6354,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "tar"
+version = "0.4.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840"
+dependencies = [
+ "filetime",
+ "libc",
+ "xattr",
 ]
 
 [[package]]
@@ -6417,6 +6568,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-plugin-updater"
+version = "2.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d957abbcb3f9f6c76d22a3a0f012f30880640d0bccb5634d2b12a9937e4c872b"
+dependencies = [
+ "base64 0.23.1",
+ "dirs",
+ "flate2",
+ "futures-util",
+ "http 1.5.0",
+ "infer",
+ "libc",
+ "log",
+ "minisign-verify",
+ "osakit",
+ "percent-encoding",
+ "reqwest",
+ "rustls",
+ "semver",
+ "serde",
+ "serde_json",
+ "tar",
+ "tauri",
+ "tauri-plugin",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "url",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
 name = "tauri-runtime"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6524,7 +6709,7 @@ dependencies = [
  "fastrand",
  "getrandom 0.4.3",
  "once_cell",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "windows-sys 0.61.2",
 ]
 
@@ -6539,7 +6724,7 @@ dependencies = [
 
 [[package]]
 name = "test-utils"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "async-trait",
  "hashbrown 0.17.1",
@@ -6555,7 +6740,6 @@ dependencies = [
  "wie-core-arm-portable",
  "wie-jvm-support",
  "wie-util",
- "wie-wipi-c",
 ]
 
 [[package]]
@@ -6703,7 +6887,7 @@ dependencies = [
  "bytes",
  "libc",
  "mio",
- "parking_lot",
+ "parking_lot 0.12.5",
  "pin-project-lite",
  "signal-hook-registry",
  "socket2",
@@ -7092,9 +7276,9 @@ dependencies = [
 
 [[package]]
 name = "url"
-version = "2.5.8"
+version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
+checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
 dependencies = [
  "form_urlencoded",
  "idna",
@@ -7330,7 +7514,7 @@ checksum = "38a91b4eaddff87b1cd1074985e3713da4af2c49742d1b356b2c01670a67a078"
 dependencies = [
  "cc",
  "downcast-rs",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "scoped-tls",
  "smallvec",
  "wayland-sys",
@@ -7343,7 +7527,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3c36a0f861ad76d0901f2800b46321410d9f73f2ea88aac0650d86c32688073"
 dependencies = [
  "bitflags 2.13.2",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "wayland-backend",
  "wayland-scanner",
 ]
@@ -7365,7 +7549,7 @@ version = "0.31.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a52d18780be9b1314328a3de5f930b73d2200112e3849ca6cb11822793fb34d"
 dependencies = [
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "wayland-client",
  "xcursor",
 ]
@@ -7567,18 +7751,21 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "wie"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "anyhow",
  "async-trait",
  "clap",
  "directories",
  "fast_image_resize",
+ "futures-test",
  "midir",
  "rodio",
  "sentry",
+ "serde",
  "softbuffer",
  "tempfile",
+ "toml 1.1.8+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "wie-backend",
@@ -7593,7 +7780,7 @@ dependencies = [
 
 [[package]]
 name = "wie-app"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "alsa",
  "anyhow",
@@ -7626,6 +7813,7 @@ dependencies = [
  "tauri-plugin-haptics",
  "tauri-plugin-log",
  "tauri-plugin-opener",
+ "tauri-plugin-updater",
  "tempfile",
  "tracing",
  "tracing-subscriber",
@@ -7640,7 +7828,7 @@ dependencies = [
 
 [[package]]
 name = "wie-app-platform"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "tauri",
  "tauri-plugin",
@@ -7648,7 +7836,7 @@ dependencies = [
 
 [[package]]
 name = "wie-backend"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "ab_glyph",
  "async-trait",
@@ -7670,7 +7858,7 @@ dependencies = [
 
 [[package]]
 name = "wie-core-arm"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "arm32_cpu",
  "async-trait",
@@ -7692,7 +7880,7 @@ dependencies = [
 
 [[package]]
 name = "wie-core-arm-aot"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "nom",
  "wie-util",
@@ -7700,7 +7888,7 @@ dependencies = [
 
 [[package]]
 name = "wie-core-arm-native"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -7709,6 +7897,7 @@ dependencies = [
  "futures",
  "nom",
  "rayon",
+ "region",
  "sha2",
  "spin",
  "tracing",
@@ -7718,7 +7907,7 @@ dependencies = [
 
 [[package]]
 name = "wie-core-arm-portable"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "spin",
  "tracing",
@@ -7728,7 +7917,7 @@ dependencies = [
 
 [[package]]
 name = "wie-core-arm-wasm"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "wasm-encoder",
  "wie-core-arm-aot",
@@ -7736,7 +7925,7 @@ dependencies = [
 
 [[package]]
 name = "wie-j2me"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "async-trait",
  "bytemuck",
@@ -7746,6 +7935,7 @@ dependencies = [
  "wie-backend",
  "wie-jvm-support",
  "wie-midp",
+ "wie-midp-vendor",
  "wie-mmpp",
  "wie-util",
  "zip",
@@ -7753,7 +7943,7 @@ dependencies = [
 
 [[package]]
 name = "wie-jvm-support"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "async-trait",
  "bytemuck",
@@ -7761,6 +7951,7 @@ dependencies = [
  "jvm",
  "jvm-bytecode",
  "jvm-class-proto",
+ "jvm-types",
  "rustjava-runtime",
  "spin",
  "test-utils",
@@ -7771,7 +7962,7 @@ dependencies = [
 
 [[package]]
 name = "wie-ktf"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "anyhow",
  "async-recursion",
@@ -7800,7 +7991,7 @@ dependencies = [
 
 [[package]]
 name = "wie-ktf-dump"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "anyhow",
  "clap",
@@ -7810,15 +8001,15 @@ dependencies = [
 
 [[package]]
 name = "wie-lgt"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "anyhow",
  "async-trait",
  "bytemuck",
- "chrono",
  "elf",
  "encoding_rs",
  "futures",
+ "jiff 1.0.2",
  "jvm",
  "jvm-class-proto",
  "jvm-types",
@@ -7841,7 +8032,7 @@ dependencies = [
 
 [[package]]
 name = "wie-midp"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -7851,7 +8042,6 @@ dependencies = [
  "jvm",
  "jvm-bytecode",
  "jvm-class-proto",
- "jvm-types",
  "rustjava-runtime",
  "test-utils",
  "tracing",
@@ -7861,8 +8051,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "wie-midp-vendor"
+version = "0.2.35"
+dependencies = [
+ "jvm",
+ "jvm-class-proto",
+ "test-utils",
+ "tracing",
+ "wie-jvm-support",
+ "wie-midp",
+]
+
+[[package]]
 name = "wie-mmpp"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "async-trait",
  "jvm",
@@ -7879,7 +8081,7 @@ dependencies = [
 
 [[package]]
 name = "wie-skt"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "async-trait",
  "bytemuck",
@@ -7893,11 +8095,12 @@ dependencies = [
  "wie-skvm",
  "wie-util",
  "wie-wipi-java",
+ "zip",
 ]
 
 [[package]]
 name = "wie-skvm"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -7907,7 +8110,6 @@ dependencies = [
  "jvm",
  "jvm-bytecode",
  "jvm-class-proto",
- "jvm-types",
  "libm",
  "rustjava-runtime",
  "test-utils",
@@ -7919,16 +8121,14 @@ dependencies = [
 
 [[package]]
 name = "wie-util"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "bytemuck",
- "tracing",
- "tracing-attributes",
 ]
 
 [[package]]
 name = "wie-web"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7953,7 +8153,7 @@ dependencies = [
 
 [[package]]
 name = "wie-wipi-c"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "async-trait",
  "bytemuck",
@@ -7968,7 +8168,7 @@ dependencies = [
 
 [[package]]
 name = "wie-wipi-java"
-version = "0.2.19"
+version = "0.2.35"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -7976,7 +8176,6 @@ dependencies = [
  "jvm",
  "jvm-bytecode",
  "jvm-class-proto",
- "jvm-types",
  "rustjava-runtime",
  "test-utils",
  "tracing",
@@ -8114,6 +8313,17 @@ checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
 dependencies = [
  "windows-core",
  "windows-link",
+]
+
+[[package]]
+name = "windows-registry"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02752bf7fbdcce7f2a27a742f798510f3e5ad88dbe84871e5168e2120c3d5720"
+dependencies = [
+ "windows-link",
+ "windows-result",
+ "windows-strings",
 ]
 
 [[package]]
@@ -8391,9 +8601,9 @@ dependencies = [
 
 [[package]]
 name = "wipi-types"
-version = "0.0.4"
+version = "0.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6f3359de7c43d1d89dc0eeca40ee578bfef3a48c604873bb3d2ed433c613fe3"
+checksum = "34d7721ded2248dc7c5e64516398fc21c7d76fda3c39e538a0acaaa9865ac23f"
 dependencies = [
  "bytemuck",
  "cfg-if",
@@ -8486,7 +8696,7 @@ dependencies = [
  "libc",
  "libloading 0.8.9",
  "once_cell",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "x11rb-protocol",
 ]
 
@@ -8495,6 +8705,16 @@ name = "x11rb-protocol"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
+
+[[package]]
+name = "xattr"
+version = "1.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32e45ad4206f6d2479085147f02bc2ef834ac85886624a23575ae137c8aa8156"
+dependencies = [
+ "libc",
+ "rustix 1.1.6",
+]
 
 [[package]]
 name = "xcursor"
@@ -8566,7 +8786,7 @@ dependencies = [
  "hex",
  "libc",
  "ordered-stream",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "serde",
  "serde_repr",
  "tracing",

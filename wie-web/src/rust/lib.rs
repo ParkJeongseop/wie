@@ -7,7 +7,6 @@ mod database;
 mod filesystem;
 mod host;
 mod indexed_db_store;
-mod save_migration;
 mod util;
 mod window;
 
@@ -35,6 +34,7 @@ use self::{
     database::DatabaseRepository,
     filesystem::WebFilesystem,
     host::WasmHost,
+    util::run_js_future,
     window::WindowImpl,
 };
 
@@ -42,6 +42,12 @@ use self::{
 extern "C" {
     #[wasm_bindgen(js_name = recordPanic)]
     fn record_panic(message: &str);
+}
+
+#[wasm_bindgen(module = "text_input.ts")]
+extern "C" {
+    #[wasm_bindgen(js_name = requestTextInput, catch)]
+    async fn request_text_input(initial: &str) -> Result<JsValue, JsValue>;
 }
 
 struct WieWebPlatform {
@@ -76,6 +82,7 @@ impl WieWebPlatform {
     }
 }
 
+#[async_trait::async_trait]
 impl Platform for WieWebPlatform {
     fn font(&self) -> &Font {
         &self.font
@@ -135,6 +142,11 @@ impl Platform for WieWebPlatform {
         let duration = core::cmp::min(duration_ms, u32::MAX as u64) as u32;
         navigator.vibrate_with_duration(duration);
     }
+
+    async fn text_input(&self, initial: &str) -> Option<String> {
+        let initial = initial.to_string();
+        run_js_future(async move { request_text_input(&initial).await.ok()?.as_string() }).await
+    }
 }
 
 #[wasm_bindgen]
@@ -190,6 +202,12 @@ pub fn extract_app_metadata(filename: &str, buf: &[u8]) -> Result<ImportedAppMet
     })
 }
 
+#[wasm_bindgen(js_name = appPlatform)]
+pub fn app_platform(filename: &str, buf: &[u8]) -> Result<String, JsError> {
+    let file_type = wie::determine_file_type(filename, buf).map_err(|error| JsError::new(&error.to_string()))?;
+    Ok(file_type.name().into())
+}
+
 #[wasm_bindgen]
 impl WieWeb {
     #[wasm_bindgen(constructor)]
@@ -208,9 +226,8 @@ impl WieWeb {
             let font = Font::try_from_vec(font_data)?;
             let platform = Box::new(WieWebPlatform::new(window, font, audio_player.clone(), host.clone(), exited.clone()));
             let options = Options {
-                enable_gdbserver: false,
                 aot: Some(Box::new(aot::WasmExecutor::default())),
-                profile: None,
+                ..Default::default()
             };
 
             let emulator = wie::load_emulator(filename, buf.to_vec(), platform, options)?;

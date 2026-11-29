@@ -1,58 +1,37 @@
-use alloc::vec;
-
-use jvm::{ClassInstanceRef, JavaChar, Jvm, Result as JvmResult};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm::{ClassInstanceRef, JavaChar, Jvm, Result as JvmResult, runtime::JavaLangString};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 use wie_midp::classes::javax::microedition::lcdui::{Canvas, Graphics};
+use wie_midp::classes::net::wie::MIDPKeyCode;
 
 // class com.xce.lcdui.XTextField
-pub struct XTextField;
+#[java_class(name = "com/xce/lcdui/XTextField", public)]
+pub struct XTextField {
+    #[field(private)]
+    text: ClassInstanceRef<String>,
+    #[field(private)]
+    maxSize: i32,
+    #[field(private)]
+    constraints: i32,
+    #[field(private)]
+    focus: bool,
+    #[field(private)]
+    x: i32,
+    #[field(private)]
+    y: i32,
+    #[field(private)]
+    width: i32,
+    #[field(private)]
+    height: i32,
+    #[field(private)]
+    canvas: ClassInstanceRef<Canvas>,
+}
 
+#[java_methods]
 impl XTextField {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "com/xce/lcdui/XTextField",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new(
-                    "<init>",
-                    "(Ljava/lang/String;IILjavax/microedition/lcdui/Canvas;)V",
-                    Self::init,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new("getMaxSize", "()I", Self::get_max_size, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getText", "()Ljava/lang/String;", Self::get_text, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("hasFocus", "()Z", Self::has_focus, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("inputChar", "(C)V", Self::input_char, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("keyPressed", "(I)V", Self::key_pressed, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("keyReleased", "(I)V", Self::key_released, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("keyRepeated", "(I)V", Self::key_repeated, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("paint", "(Ljavax/microedition/lcdui/Graphics;)V", Self::paint, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("repaint", "()V", Self::repaint, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("setBounds", "(IIII)V", Self::set_bounds, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("setFocus", "(Z)V", Self::set_focus, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("setMaxSize", "(I)V", Self::set_max_size, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("setText", "(Ljava/lang/String;)V", Self::set_text, MethodAccessFlags::PUBLIC),
-            ],
-            fields: vec![
-                JavaFieldProto::new("text", "Ljava/lang/String;", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("maxSize", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("constraints", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("focus", "Z", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("x", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("y", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("width", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("height", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("canvas", "Ljavax/microedition/lcdui/Canvas;", FieldAccessFlags::PRIVATE),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(constructor, public)]
     async fn init(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -101,19 +80,23 @@ impl XTextField {
         }
     }
 
+    #[method(public)]
     async fn get_max_size(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         jvm.get_field(&this, "com/xce/lcdui/XTextField", "maxSize", "I").await
     }
 
+    #[method(public)]
     async fn get_text(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<String>> {
         tracing::debug!("com.xce.lcdui.XTextField::getText({this:?})");
         jvm.get_field(&this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;").await
     }
 
+    #[method(public)]
     async fn has_focus(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<bool> {
         jvm.get_field(&this, "com/xce/lcdui/XTextField", "focus", "Z").await
     }
 
+    #[method(public)]
     async fn input_char(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, key: JavaChar) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.XTextField::inputChar({this:?}, {key})");
 
@@ -138,11 +121,13 @@ impl XTextField {
             .await
     }
 
+    #[method(public)]
     async fn set_focus(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, focus: bool) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.XTextField::setFocus({this:?}, {focus})");
         jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "focus", "Z", focus).await
     }
 
+    #[method(public)]
     async fn set_bounds(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -166,6 +151,7 @@ impl XTextField {
         jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "height", "I", height).await
     }
 
+    #[method(public)]
     async fn key_pressed(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, key_code: i32) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.XTextField::keyPressed({this:?}, {key_code})");
 
@@ -174,23 +160,54 @@ impl XTextField {
             return Ok(());
         }
 
-        if (32..=126).contains(&key_code) {
+        if key_code == MIDPKeyCode::CLEAR as i32 {
+            let text: ClassInstanceRef<String> = jvm.get_field(&this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;").await?;
+            let length: i32 = jvm.invoke_virtual(&text, "java/lang/String", "length", "()I", ()).await?;
+            if length > 0 {
+                let text: ClassInstanceRef<String> = jvm
+                    .invoke_virtual(&text, "java/lang/String", "substring", "(II)Ljava/lang/String;", (0, length - 1))
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(&this, "com/xce/lcdui/XTextField", "setText", "(Ljava/lang/String;)V", (text,))
+                    .await?;
+            }
+            return Ok(());
+        }
+        if !(32..=126).contains(&key_code) {
+            return Ok(());
+        }
+        let constraints: i32 = jvm.get_field(&this, "com/xce/lcdui/XTextField", "constraints", "I").await?;
+        // MIDP NUMERIC, PHONENUMBER, and DECIMAL fields take the typed character directly.
+        if matches!(constraints & 0xffff, 2 | 3 | 5) {
             return Self::input_char(jvm, context, this, key_code as JavaChar).await;
+        }
+        let text: ClassInstanceRef<String> = jvm.get_field(&this, "com/xce/lcdui/XTextField", "text", "Ljava/lang/String;").await?;
+        let initial = JavaLangString::to_rust_string(jvm, &text).await?;
+        if let Some(text) = context.system().platform().text_input(&initial).await {
+            let text: ClassInstanceRef<String> = JavaLangString::from_rust_string(jvm, &text).await?.into();
+            let _: () = jvm
+                .invoke_virtual(&this, "com/xce/lcdui/XTextField", "setText", "(Ljava/lang/String;)V", (text,))
+                .await?;
         }
         Ok(())
     }
 
-    async fn key_repeated(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, key_code: i32) -> JvmResult<()> {
+    #[method(public)]
+    async fn key_repeated(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, key_code: i32) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.XTextField::keyRepeated({this:?}, {key_code})");
-        Self::key_pressed(jvm, context, this, key_code).await
+
+        // The text input handler ignores key repeats, so a held key types its character once.
+        Ok(())
     }
 
+    #[method(public)]
     async fn key_released(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, key_code: i32) -> JvmResult<()> {
         tracing::warn!("stub com.xce.lcdui.XTextField::keyReleased({this:?}, {key_code})");
 
         Ok(())
     }
 
+    #[method(public)]
     async fn paint(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.XTextField::paint({this:?}, {graphics:?})");
 
@@ -216,6 +233,38 @@ impl XTextField {
             .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "getClipHeight", "()I", ())
             .await?;
 
+        // The field draws its own box: light gray with a black border while focused, white with a
+        // light gray border otherwise, and black text inside it.
+        let focus: bool = jvm.get_field(&this, "com/xce/lcdui/XTextField", "focus", "Z").await?;
+        let (background, border) = if focus { (0xaaaaaa, 0x000000) } else { (0xffffff, 0xaaaaaa) };
+        let _: () = jvm
+            .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "setColor", "(I)V", (background,))
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(
+                &graphics,
+                "javax/microedition/lcdui/Graphics",
+                "fillRect",
+                "(IIII)V",
+                (x, y, width + 1, height + 1),
+            )
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "setColor", "(I)V", (border,))
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(
+                &graphics,
+                "javax/microedition/lcdui/Graphics",
+                "drawRect",
+                "(IIII)V",
+                (x, y, width, height),
+            )
+            .await?;
+        let _: () = jvm
+            .invoke_virtual(&graphics, "javax/microedition/lcdui/Graphics", "setColor", "(I)V", (0x000000,))
+            .await?;
+
         let _: () = jvm
             .invoke_virtual(
                 &graphics,
@@ -231,7 +280,7 @@ impl XTextField {
                 "javax/microedition/lcdui/Graphics",
                 "drawString",
                 "(Ljava/lang/String;III)V",
-                (text, x, y, 20),
+                (text, x + 1, y + 1, 20),
             )
             .await;
         let restore_result: JvmResult<()> = jvm
@@ -247,6 +296,7 @@ impl XTextField {
         restore_result
     }
 
+    #[method(public)]
     async fn repaint(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.XTextField::repaint({this:?})");
 
@@ -261,6 +311,7 @@ impl XTextField {
             .await
     }
 
+    #[method(public)]
     async fn set_max_size(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, max_size: i32) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.XTextField::setMaxSize({this:?}, {max_size})");
 
@@ -275,6 +326,7 @@ impl XTextField {
         jvm.put_field(&mut this, "com/xce/lcdui/XTextField", "maxSize", "I", max_size).await
     }
 
+    #[method(public)]
     async fn set_text(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, text: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.XTextField::setText({this:?}, {text:?})");
 
@@ -291,47 +343,103 @@ impl XTextField {
 
 #[cfg(test)]
 mod tests {
-    use alloc::{boxed::Box, vec};
+    use alloc::boxed::Box;
 
     use jvm::{ClassInstanceRef, JavaChar, JavaError, Jvm, Result as JvmResult, runtime::JavaLangString};
-    use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-    use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+    use jvm_class_proto::{java_class, java_methods};
     use rustjava_runtime::classes::java::lang::String;
-    use test_utils::run_jvm_test;
-    use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+    use test_utils::{TestPlatform, run_jvm_test, run_jvm_test_with_system};
+    use wie_jvm_support::WieJvmContext;
     use wie_midp::classes::javax::microedition::lcdui::{Canvas, Graphics, Image};
+
+    use crate::classes::com::xce::lcdui::{TextComponent, TextComponentHandler};
 
     use super::XTextField;
 
-    struct TrackingCanvas;
-    struct TrackingGraphics;
+    #[java_class(name = "test/TrackingCanvas", extends = "javax/microedition/lcdui/Canvas", public)]
+    struct TrackingCanvas {
+        #[field(public)]
+        repaintCount: i32,
+        #[field(public)]
+        repaintX: i32,
+        #[field(public)]
+        repaintY: i32,
+        #[field(public)]
+        repaintWidth: i32,
+        #[field(public)]
+        repaintHeight: i32,
+    }
+    #[java_class(name = "javax/microedition/lcdui/TrackingGraphics", extends = "javax/microedition/lcdui/Graphics", public)]
+    struct TrackingGraphics {
+        #[field(public)]
+        observedClipX: i32,
+        #[field(public)]
+        observedClipY: i32,
+        #[field(public)]
+        observedClipWidth: i32,
+        #[field(public)]
+        observedClipHeight: i32,
+    }
+    #[java_class(
+        name = "test/TrackingComponent",
+        extends = "com/xce/lcdui/XTextField",
+        implements("com/xce/lcdui/TextComponent"),
+        public
+    )]
+    struct TrackingComponent;
 
-    impl TrackingCanvas {
-        fn as_proto() -> WieJavaClassProto {
-            WieJavaClassProto {
-                name: "test/TrackingCanvas",
-                parent_class: Some("javax/microedition/lcdui/Canvas"),
-                interfaces: vec![],
-                methods: vec![
-                    JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PUBLIC),
-                    JavaMethodProto::new("repaint", "(IIII)V", Self::repaint, MethodAccessFlags::PUBLIC),
-                    JavaMethodProto::new("paint", "(Ljavax/microedition/lcdui/Graphics;)V", Self::paint, MethodAccessFlags::PUBLIC),
-                ],
-                fields: vec![
-                    JavaFieldProto::new("repaintCount", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("repaintX", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("repaintY", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("repaintWidth", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("repaintHeight", "I", FieldAccessFlags::PUBLIC),
-                ],
-                access_flags: ClassAccessFlags::PUBLIC,
-            }
+    #[java_methods]
+    impl TrackingComponent {
+        #[method(public)]
+        async fn size(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+            let text: ClassInstanceRef<String> = jvm
+                .invoke_virtual(&this, "com/xce/lcdui/XTextField", "getText", "()Ljava/lang/String;", ())
+                .await?;
+            jvm.invoke_virtual(&text, "java/lang/String", "length", "()I", ()).await
         }
 
+        #[method(name = "getConstraints", public)]
+        async fn constraints(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+            jvm.get_field(&this, "com/xce/lcdui/XTextField", "constraints", "I").await
+        }
+
+        #[method(name = "getMaxSize", public)]
+        async fn max_size(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
+            jvm.invoke_special(&this, "com/xce/lcdui/XTextField", "getMaxSize", "()I", ()).await
+        }
+
+        #[method(public)]
+        async fn repaint(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+            jvm.invoke_special(&this, "com/xce/lcdui/XTextField", "repaint", "()V", ()).await
+        }
+
+        #[method(public)]
+        async fn insert(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, value: JavaChar) -> JvmResult<()> {
+            jvm.invoke_virtual(&this, "com/xce/lcdui/XTextField", "inputChar", "(C)V", (value,)).await
+        }
+
+        #[method(public)]
+        async fn delete(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
+            let text: ClassInstanceRef<String> = jvm
+                .invoke_virtual(&this, "com/xce/lcdui/XTextField", "getText", "()Ljava/lang/String;", ())
+                .await?;
+            let size: i32 = jvm.invoke_virtual(&text, "java/lang/String", "length", "()I", ()).await?;
+            let replacement: ClassInstanceRef<String> = jvm
+                .invoke_virtual(&text, "java/lang/String", "substring", "(II)Ljava/lang/String;", (0, size - 1))
+                .await?;
+            jvm.invoke_virtual(&this, "com/xce/lcdui/XTextField", "setText", "(Ljava/lang/String;)V", (replacement,))
+                .await
+        }
+    }
+
+    #[java_methods]
+    impl TrackingCanvas {
+        #[method(constructor, public)]
         async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
             jvm.invoke_special(&this, "javax/microedition/lcdui/Canvas", "<init>", "()V", ()).await
         }
 
+        #[method(public)]
         async fn repaint(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
@@ -349,6 +457,7 @@ mod tests {
             jvm.put_field(&mut this, "test/TrackingCanvas", "repaintHeight", "I", height).await
         }
 
+        #[method(public)]
         async fn paint(
             _jvm: &Jvm,
             _context: &mut WieJvmContext,
@@ -359,26 +468,9 @@ mod tests {
         }
     }
 
+    #[java_methods]
     impl TrackingGraphics {
-        fn as_proto() -> WieJavaClassProto {
-            WieJavaClassProto {
-                name: "javax/microedition/lcdui/TrackingGraphics",
-                parent_class: Some("javax/microedition/lcdui/Graphics"),
-                interfaces: vec![],
-                methods: vec![
-                    JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PUBLIC),
-                    JavaMethodProto::new("drawString", "(Ljava/lang/String;III)V", Self::draw_string, MethodAccessFlags::PUBLIC),
-                ],
-                fields: vec![
-                    JavaFieldProto::new("observedClipX", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("observedClipY", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("observedClipWidth", "I", FieldAccessFlags::PUBLIC),
-                    JavaFieldProto::new("observedClipHeight", "I", FieldAccessFlags::PUBLIC),
-                ],
-                access_flags: ClassAccessFlags::PUBLIC,
-            }
-        }
-
+        #[method(constructor, public)]
         async fn init(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
             let image: ClassInstanceRef<Image> = jvm
                 .invoke_static(
@@ -398,6 +490,7 @@ mod tests {
             .await
         }
 
+        #[method(public)]
         async fn draw_string(
             jvm: &Jvm,
             _context: &mut WieJvmContext,
@@ -444,19 +537,28 @@ mod tests {
 
     #[test]
     fn text_state_input_limit_and_repaint_work_as_one_flow() {
-        let result = run_jvm_test(
+        let result = run_jvm_test_with_system(
             Box::new([
                 wie_midp::get_protos().into(),
-                [XTextField::as_proto(), TrackingCanvas::as_proto(), TrackingGraphics::as_proto()].into(),
+                [
+                    XTextField::as_proto(),
+                    TrackingCanvas::as_proto(),
+                    TrackingGraphics::as_proto(),
+                    TrackingComponent::as_proto(),
+                    TextComponent::as_proto(),
+                    TextComponentHandler::as_proto(),
+                ]
+                .into(),
             ]),
-            |jvm| async move {
+            Box::new(TestPlatform::new().with_text_input("가나다")),
+            |jvm, _| async move {
                 let canvas: ClassInstanceRef<Canvas> = jvm.new_class("test/TrackingCanvas", "()V", ()).await?.into();
                 let initial: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "abc").await?.into();
                 let field: ClassInstanceRef<XTextField> = jvm
                     .new_class(
                         "com/xce/lcdui/XTextField",
                         "(Ljava/lang/String;IILjavax/microedition/lcdui/Canvas;)V",
-                        (initial, 5, 0, canvas.clone()),
+                        (initial, 5, 2, canvas.clone()),
                     )
                     .await?
                     .into();
@@ -493,7 +595,12 @@ mod tests {
                 let text: ClassInstanceRef<String> = jvm
                     .invoke_virtual(&field, "com/xce/lcdui/XTextField", "getText", "()Ljava/lang/String;", ())
                     .await?;
-                assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, "abcde");
+                assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, "abcdf");
+                let _: () = jvm.invoke_virtual(&field, "com/xce/lcdui/XTextField", "keyPressed", "(I)V", (8,)).await?;
+                let text: ClassInstanceRef<String> = jvm
+                    .invoke_virtual(&field, "com/xce/lcdui/XTextField", "getText", "()Ljava/lang/String;", ())
+                    .await?;
+                assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, "abcd");
                 assert!(
                     jvm.invoke_virtual::<_, bool>(&field, "com/xce/lcdui/XTextField", "hasFocus", "()Z", ())
                         .await?
@@ -544,6 +651,75 @@ mod tests {
                     panic!("XTextField.setText accepted null");
                 };
                 assert!(jvm.is_instance(&*exception, "java/lang/NullPointerException"));
+
+                let component = jvm.instantiate_class("test/TrackingComponent").await?;
+                let empty = JavaLangString::from_rust_string(&jvm, "").await?;
+                let _: () = jvm
+                    .invoke_special(
+                        &component,
+                        "com/xce/lcdui/XTextField",
+                        "<init>",
+                        "(Ljava/lang/String;IILjavax/microedition/lcdui/Canvas;)V",
+                        (empty, 2, 2, canvas.clone()),
+                    )
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(&component, "com/xce/lcdui/XTextField", "setBounds", "(IIII)V", (0, 0, 20, 10))
+                    .await?;
+                let handler: ClassInstanceRef<TextComponentHandler> = jvm
+                    .invoke_static(
+                        "com/xce/lcdui/TextComponentHandler",
+                        "getTextComponentHandler",
+                        "()Lcom/xce/lcdui/TextComponentHandler;",
+                        (),
+                    )
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(
+                        &handler,
+                        "com/xce/lcdui/TextComponentHandler",
+                        "setTextComponent",
+                        "(Lcom/xce/lcdui/TextComponent;)V",
+                        (component.clone(),),
+                    )
+                    .await?;
+                // `*` cycles Korean, lower and upper English, then digits; the field keeps its own limit.
+                for _ in 0..3 {
+                    assert!(
+                        jvm.invoke_virtual::<_, bool>(&handler, "com/xce/lcdui/TextComponentHandler", "keyPressed", "(I)Z", ('*' as i32,))
+                            .await?
+                    );
+                }
+                for (key, expected) in [(49, "1"), (50, "12"), (51, "12")] {
+                    assert!(
+                        jvm.invoke_virtual::<_, bool>(&handler, "com/xce/lcdui/TextComponentHandler", "keyPressed", "(I)Z", (key,))
+                            .await?
+                    );
+                    let text: ClassInstanceRef<String> = jvm
+                        .invoke_virtual(&component, "com/xce/lcdui/XTextField", "getText", "()Ljava/lang/String;", ())
+                        .await?;
+                    assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, expected);
+                }
+
+                let existing: ClassInstanceRef<String> = JavaLangString::from_rust_string(&jvm, "x").await?.into();
+                let free_text = jvm
+                    .new_class(
+                        "com/xce/lcdui/XTextField",
+                        "(Ljava/lang/String;IILjavax/microedition/lcdui/Canvas;)V",
+                        (existing, 3, 0, canvas),
+                    )
+                    .await?;
+                let _: () = jvm
+                    .invoke_virtual(&free_text, "com/xce/lcdui/XTextField", "setFocus", "(Z)V", (true,))
+                    .await?;
+                // A typing key edits the current text in the host input; the result replaces it up to the limit.
+                let _: () = jvm
+                    .invoke_virtual(&free_text, "com/xce/lcdui/XTextField", "keyPressed", "(I)V", (57,))
+                    .await?;
+                let text: ClassInstanceRef<String> = jvm
+                    .invoke_virtual(&free_text, "com/xce/lcdui/XTextField", "getText", "()Ljava/lang/String;", ())
+                    .await?;
+                assert_eq!(JavaLangString::to_rust_string(&jvm, &text).await?, "x가나");
 
                 Ok(())
             },

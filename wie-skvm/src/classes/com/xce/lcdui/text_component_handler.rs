@@ -1,10 +1,7 @@
-use alloc::vec;
-
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 use crate::{
     classes::com::xce::lcdui::TextComponent,
@@ -17,62 +14,35 @@ use crate::{
 // TextComponent it implements, forwards its key presses, and receives the composed characters through
 // the component's insert/replace/delete. The automata (`crate::ime`) lives in the fields below so that
 // a half-typed syllable is ordinary object state.
-pub struct TextComponentHandler;
+#[java_class(name = "com/xce/lcdui/TextComponentHandler", public, final)]
+pub struct TextComponentHandler {
+    #[field(private, static)]
+    handler: ClassInstanceRef<Self>,
+    #[field(private)]
+    component: ClassInstanceRef<TextComponent>,
+    #[field(private)]
+    mode: i32,
+    #[field(private)]
+    composingKey: i32,
+    #[field(private)]
+    composingIndex: i32,
+    #[field(private)]
+    choseong: i32,
+    #[field(private)]
+    jungseong: i32,
+    #[field(private)]
+    jongseong: i32,
+    #[field(private)]
+    composing: bool,
+    #[field(private)]
+    lastKey: i32,
+    #[field(private)]
+    lastIndex: i32,
+}
 
+#[java_methods]
 impl TextComponentHandler {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "com/xce/lcdui/TextComponentHandler",
-            parent_class: Some("java/lang/Object"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PRIVATE),
-                JavaMethodProto::new(
-                    "getTextComponentHandler",
-                    "()Lcom/xce/lcdui/TextComponentHandler;",
-                    Self::get_text_component_handler,
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                ),
-                JavaMethodProto::new("isLoaded", "()Z", Self::is_loaded, MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC),
-                JavaMethodProto::new(
-                    "setTextComponent",
-                    "(Lcom/xce/lcdui/TextComponent;)V",
-                    Self::set_text_component,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new(
-                    "getTextComponent",
-                    "()Lcom/xce/lcdui/TextComponent;",
-                    Self::get_text_component,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new("getInputMode", "()I", Self::get_input_mode, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("clear", "()V", Self::clear, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("keyPressed", "(I)Z", Self::key_pressed, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("keyReleased", "(I)Z", Self::key_released, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("keyRepeated", "(I)Z", Self::key_repeated, MethodAccessFlags::PUBLIC),
-            ],
-            fields: vec![
-                JavaFieldProto::new(
-                    "handler",
-                    "Lcom/xce/lcdui/TextComponentHandler;",
-                    FieldAccessFlags::PRIVATE | FieldAccessFlags::STATIC,
-                ),
-                JavaFieldProto::new("component", "Lcom/xce/lcdui/TextComponent;", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("mode", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("composingKey", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("composingIndex", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("choseong", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("jungseong", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("jongseong", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("composing", "Z", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("lastKey", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("lastIndex", "I", FieldAccessFlags::PRIVATE),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC | ClassAccessFlags::FINAL,
-        }
-    }
-
+    #[method(constructor, private)]
     async fn init(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.TextComponentHandler::<init>({this:?})");
 
@@ -81,6 +51,7 @@ impl TextComponentHandler {
         Self::store(jvm, &mut this, &Automata::new(Mode::Korean)).await
     }
 
+    #[method(public, static)]
     async fn get_text_component_handler(jvm: &Jvm, _context: &mut WieJvmContext) -> JvmResult<ClassInstanceRef<Self>> {
         tracing::debug!("com.xce.lcdui.TextComponentHandler::getTextComponentHandler()");
 
@@ -103,12 +74,14 @@ impl TextComponentHandler {
         Ok(handler)
     }
 
+    #[method(public, static)]
     async fn is_loaded(_jvm: &Jvm, _context: &mut WieJvmContext) -> JvmResult<bool> {
         tracing::debug!("com.xce.lcdui.TextComponentHandler::isLoaded()");
 
         Ok(true)
     }
 
+    #[method(public)]
     async fn set_text_component(
         jvm: &Jvm,
         _context: &mut WieJvmContext,
@@ -131,6 +104,7 @@ impl TextComponentHandler {
         Self::store(jvm, &mut this, &automata).await
     }
 
+    #[method(public)]
     async fn get_text_component(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<TextComponent>> {
         tracing::debug!("com.xce.lcdui.TextComponentHandler::getTextComponent({this:?})");
 
@@ -138,6 +112,7 @@ impl TextComponentHandler {
             .await
     }
 
+    #[method(public)]
     async fn get_input_mode(jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("com.xce.lcdui.TextComponentHandler::getInputMode({this:?})");
 
@@ -146,6 +121,7 @@ impl TextComponentHandler {
         Ok(Mode::from_index(mode).vendor_value())
     }
 
+    #[method(public)]
     async fn clear(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.xce.lcdui.TextComponentHandler::clear({this:?})");
 
@@ -154,6 +130,7 @@ impl TextComponentHandler {
         Self::store(jvm, &mut this, &automata).await
     }
 
+    #[method(public)]
     async fn key_pressed(jvm: &Jvm, _context: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, key: i32) -> JvmResult<bool> {
         tracing::debug!("com.xce.lcdui.TextComponentHandler::keyPressed({this:?}, {key})");
 
@@ -188,12 +165,14 @@ impl TextComponentHandler {
 
     // Composition happens on the press. A release is reported untaken, so a title that acts on
     // releases still can; a repeat is swallowed, so a held key does not spray glyphs.
+    #[method(public)]
     async fn key_released(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, key: i32) -> JvmResult<bool> {
         tracing::debug!("com.xce.lcdui.TextComponentHandler::keyReleased({this:?}, {key})");
 
         Ok(false)
     }
 
+    #[method(public)]
     async fn key_repeated(_jvm: &Jvm, _context: &mut WieJvmContext, this: ClassInstanceRef<Self>, key: i32) -> JvmResult<bool> {
         tracing::debug!("com.xce.lcdui.TextComponentHandler::keyRepeated({this:?}, {key})");
 
@@ -248,38 +227,26 @@ impl TextComponentHandler {
 
 #[cfg(test)]
 mod tests {
-    use alloc::{boxed::Box, vec};
+    use alloc::boxed::Box;
 
     use jvm::{ClassInstanceRef, JavaChar, Jvm, Result as JvmResult, runtime::JavaLangString};
-    use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-    use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+    use jvm_class_proto::{java_class, java_methods};
     use rustjava_runtime::classes::java::lang::String;
     use test_utils::run_jvm_test;
-    use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+    use wie_jvm_support::WieJvmContext;
 
     use crate::classes::com::xce::lcdui::{TextComponent, TextComponentHandler};
 
     // A title's text component: keeps the text in a StringBuffer the way the callbacks describe.
-    struct BufferComponent;
+    #[java_class(name = "test/BufferComponent", implements("com/xce/lcdui/TextComponent"), public)]
+    struct BufferComponent {
+        #[field(private, descriptor = "Ljava/lang/StringBuffer;")]
+        buffer: ClassInstanceRef<()>,
+    }
 
+    #[java_methods]
     impl BufferComponent {
-        fn as_proto() -> WieJavaClassProto {
-            WieJavaClassProto {
-                name: "test/BufferComponent",
-                parent_class: Some("java/lang/Object"),
-                interfaces: vec!["com/xce/lcdui/TextComponent"],
-                methods: vec![
-                    JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PUBLIC),
-                    JavaMethodProto::new("insert", "(C)V", Self::insert, MethodAccessFlags::PUBLIC),
-                    JavaMethodProto::new("replace", "(C)V", Self::replace, MethodAccessFlags::PUBLIC),
-                    JavaMethodProto::new("delete", "()V", Self::delete, MethodAccessFlags::PUBLIC),
-                    JavaMethodProto::new("text", "()Ljava/lang/String;", Self::text, MethodAccessFlags::PUBLIC),
-                ],
-                fields: vec![JavaFieldProto::new("buffer", "Ljava/lang/StringBuffer;", FieldAccessFlags::PRIVATE)],
-                access_flags: ClassAccessFlags::PUBLIC,
-            }
-        }
-
+        #[method(constructor, public)]
         async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<()> {
             let _: () = jvm.invoke_special(&this, "java/lang/Object", "<init>", "()V", ()).await?;
             let buffer = jvm.new_class("java/lang/StringBuffer", "()V", ()).await?;
@@ -287,21 +254,24 @@ mod tests {
                 .await
         }
 
+        #[method(public)]
         async fn insert(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, c: JavaChar) -> JvmResult<()> {
-            let buffer = jvm.get_field(&this, "test/BufferComponent", "buffer", "Ljava/lang/StringBuffer;").await?;
+            let buffer: ClassInstanceRef<()> = jvm.get_field(&this, "test/BufferComponent", "buffer", "Ljava/lang/StringBuffer;").await?;
             let _: ClassInstanceRef<()> = jvm
                 .invoke_virtual(&buffer, "java/lang/StringBuffer", "append", "(C)Ljava/lang/StringBuffer;", (c,))
                 .await?;
             Ok(())
         }
 
+        #[method(public)]
         async fn replace(jvm: &Jvm, context: &mut WieJvmContext, this: ClassInstanceRef<Self>, c: JavaChar) -> JvmResult<()> {
             Self::delete(jvm, context, this.clone()).await?;
             Self::insert(jvm, context, this, c).await
         }
 
+        #[method(public)]
         async fn delete(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
-            let buffer = jvm.get_field(&this, "test/BufferComponent", "buffer", "Ljava/lang/StringBuffer;").await?;
+            let buffer: ClassInstanceRef<()> = jvm.get_field(&this, "test/BufferComponent", "buffer", "Ljava/lang/StringBuffer;").await?;
             let length: i32 = jvm.invoke_virtual(&buffer, "java/lang/StringBuffer", "length", "()I", ()).await?;
             let _: () = jvm
                 .invoke_virtual(&buffer, "java/lang/StringBuffer", "setLength", "(I)V", ((length - 1).max(0),))
@@ -309,8 +279,9 @@ mod tests {
             Ok(())
         }
 
+        #[method(public)]
         async fn text(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<String>> {
-            let buffer = jvm.get_field(&this, "test/BufferComponent", "buffer", "Ljava/lang/StringBuffer;").await?;
+            let buffer: ClassInstanceRef<()> = jvm.get_field(&this, "test/BufferComponent", "buffer", "Ljava/lang/StringBuffer;").await?;
             jvm.invoke_virtual(&buffer, "java/lang/StringBuffer", "toString", "()Ljava/lang/String;", ())
                 .await
         }

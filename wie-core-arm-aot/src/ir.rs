@@ -1,5 +1,8 @@
 use alloc::vec::Vec;
 
+mod analysis;
+pub use analysis::{RegionFlow, RegisterUsage};
+
 use crate::RegionKey;
 
 #[derive(PartialEq)]
@@ -226,6 +229,13 @@ pub enum Operation {
 }
 
 impl Operation {
+    pub fn accesses_memory(&self) -> bool {
+        matches!(
+            self,
+            Self::Load { .. } | Self::Store { .. } | Self::DoubleTransfer { .. } | Self::MultipleTransfer { .. } | Self::Swap { .. }
+        )
+    }
+
     pub fn writes_pc(&self) -> bool {
         match self {
             Self::Branch { .. }
@@ -234,6 +244,7 @@ impl Operation {
             }
             | Self::Load { destination: Reg::PC, .. } => true,
             Self::MultipleTransfer { registers, load: true, .. } => registers & (1 << Reg::PC.index()) != 0,
+            Self::DoubleTransfer { register, load: true, .. } => register.index() == 14,
             _ => false,
         }
     }

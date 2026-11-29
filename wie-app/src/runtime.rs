@@ -19,11 +19,11 @@ use sentry::protocol::Context;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, ipc::Channel};
 
+use wie::determine_file_type;
 use wie_backend::Instant as GuestInstant;
 
 use crate::{
     library::{Library, LibraryApp},
-    save_migration,
     settings::{Settings, SettingsStore},
     store::{self, Store},
 };
@@ -47,6 +47,11 @@ pub enum SessionEvent {
         suspended: bool,
         #[serde(rename = "guestTimeMs")]
         guest_time_ms: u64,
+    },
+    #[cfg(not(target_os = "ios"))]
+    #[serde(rename = "textInput")]
+    TextInput {
+        initial: String,
     },
     Warning {
         message: String,
@@ -163,6 +168,21 @@ pub async fn delete_app(app: AppHandle, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn delete_app_storage(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        // Session registration holds the library lock, so the app cannot start while its storage is deleted.
+        let _library = state.library.lock().unwrap();
+        if state.runtime.lock().unwrap().session.as_ref().is_some_and(|session| session.app_id == id) {
+            return Err("Cannot delete the storage of a running app".into());
+        }
+        store::delete_app_storage(&state.store, &id).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub async fn read_settings(state: State<'_, AppState>) -> Result<Settings, String> {
     state.settings.lock().await.read().await.map_err(|error| error.to_string())
 }
@@ -193,7 +213,8 @@ pub async fn start_app(app: AppHandle, state: State<'_, AppState>, id: String, e
                 return Err("An app is already running".to_owned());
             }
             let (metadata, bytes) = library.read_archive(&id).map_err(|error| error.to_string())?;
-            save_migration::run(&state.store, &metadata.id, &metadata.filename, &bytes).map_err(|error| error.to_string())?;
+            let platform = determine_file_type(&metadata.filename, &bytes).map_err(|error| error.to_string())?.name();
+            let app_id = metadata.id.clone();
             let app_context = Context::Other(
                 [
                     ("id".into(), metadata.id.into()),
@@ -221,7 +242,11 @@ pub async fn start_app(app: AppHandle, state: State<'_, AppState>, id: String, e
             .prepare(session_id, metadata.filename, bytes);
             let worker = tauri::async_runtime::spawn_blocking(move || {
                 sentry::with_scope(
-                    |scope| scope.set_context("emulated_app", app_context),
+                    |scope| {
+                        scope.set_context("emulated_app", app_context);
+                        // Stack-only grouping merges unrelated apps that fail in the same host frames.
+                        scope.set_fingerprint(Some(&["{{ default }}", platform, &app_id]));
+                    },
                     || {
                         if let Err(error) = worker.run(receiver, started) {
                             sentry::integrations::anyhow::capture_anyhow(&error);

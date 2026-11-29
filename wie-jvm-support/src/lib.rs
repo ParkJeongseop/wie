@@ -12,7 +12,10 @@ use alloc::{
     string::{String as RustString, ToString},
 };
 
-use jvm::{ClassInstanceRef, JavaError, JavaValue, Jvm, runtime::JavaLangString};
+use jvm::{
+    ClassInstance, ClassInstanceRef, JavaError, JavaValue, Jvm, Result as JvmResult,
+    runtime::{JavaLangClassLoader, JavaLangString},
+};
 use rustjava_runtime::Runtime;
 use rustjava_runtime::classes::java::lang::String;
 
@@ -74,6 +77,12 @@ impl JvmSupport {
         Ok(jvm)
     }
 
+    // Platform APIs name app resources from the archive root, optionally with a leading '/'; class loader names carry none.
+    pub async fn open_resource(jvm: &Jvm, name: &str) -> JvmResult<Option<Box<dyn ClassInstance>>> {
+        let class_loader = JavaLangClassLoader::get_system_class_loader(jvm).await?;
+        JavaLangClassLoader::get_resource_as_stream(jvm, &class_loader, name.trim_start_matches('/')).await
+    }
+
     pub async fn to_wie_err(jvm: &Jvm, err: JavaError) -> WieError {
         match err {
             JavaError::JavaException(x) => {
@@ -99,7 +108,7 @@ impl JvmSupport {
                     let _: () = jvm
                         .invoke_virtual(&x, "java/lang/Throwable", "printStackTrace", "(Ljava/io/PrintWriter;)V", (print_writer,))
                         .await?;
-                    let trace = jvm
+                    let trace: ClassInstanceRef<String> = jvm
                         .invoke_virtual(&string_writer, "java/io/StringWriter", "toString", "()Ljava/lang/String;", [])
                         .await?;
                     JavaLangString::to_rust_string(jvm, &trace).await

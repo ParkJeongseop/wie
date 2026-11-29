@@ -1,11 +1,8 @@
-use alloc::vec;
-
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::JavaMethodProto;
-use jvm_types::{ClassAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::{Object, String};
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 use crate::classes::{
     net::wie::ComponentState,
@@ -16,38 +13,12 @@ use crate::classes::{
 // an ActionListener. The shell it is shown in draws it and presses it (`net.wie.ShellCard`); its
 // label and listener are kept beside it (`net.wie.ComponentState`), because titles subclass it and
 // their fields follow the SDK's layout; so is its picture.
+#[java_class(name = "org/kwis/msp/lwc/ButtonComponent", extends = "org/kwis/msp/lwc/Component", public)]
 pub struct ButtonComponent;
 
+#[java_methods]
 impl ButtonComponent {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "org/kwis/msp/lwc/ButtonComponent",
-            parent_class: Some("org/kwis/msp/lwc/Component"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<init>", "()V", Self::init, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "<init>",
-                    "(Ljava/lang/String;Lorg/kwis/msp/lcdui/Image;)V",
-                    Self::init_with_label,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new("setString", "(Ljava/lang/String;)V", Self::set_string, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getString", "()Ljava/lang/String;", Self::get_string, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("setImage", "(Lorg/kwis/msp/lcdui/Image;)V", Self::set_image, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getImage", "()Lorg/kwis/msp/lcdui/Image;", Self::get_image, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "setActionListener",
-                    "(Lorg/kwis/msp/lwc/ActionListener;Ljava/lang/Object;)V",
-                    Self::set_action_listener,
-                    MethodAccessFlags::PUBLIC,
-                ),
-            ],
-            fields: vec![],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(constructor, public)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ButtonComponent::<init>({this:?})");
 
@@ -56,6 +27,7 @@ impl ButtonComponent {
         Ok(())
     }
 
+    #[method(constructor, public)]
     async fn init_with_label(
         jvm: &Jvm,
         _: &mut WieJvmContext,
@@ -72,30 +44,35 @@ impl ButtonComponent {
         Ok(())
     }
 
+    #[method(public)]
     async fn set_string(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, label: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ButtonComponent::setString({this:?}, {label:?})");
 
         ComponentState::set_text(jvm, &this, label).await
     }
 
+    #[method(public)]
     async fn get_string(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<String>> {
         tracing::debug!("org.kwis.msp.lwc.ButtonComponent::getString({this:?})");
 
         ComponentState::text(jvm, &this).await
     }
 
+    #[method(public)]
     async fn set_image(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, image: ClassInstanceRef<Image>) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.ButtonComponent::setImage({this:?}, {image:?})");
 
         ComponentState::set_image(jvm, &this, image).await
     }
 
+    #[method(public)]
     async fn get_image(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<ClassInstanceRef<Image>> {
         tracing::debug!("org.kwis.msp.lwc.ButtonComponent::getImage({this:?})");
 
         ComponentState::image(jvm, &this).await
     }
 
+    #[method(public)]
     async fn set_action_listener(
         jvm: &Jvm,
         _: &mut WieJvmContext,

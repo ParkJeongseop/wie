@@ -1,12 +1,12 @@
-use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec};
 use core::{
     fmt::{self, Debug, Formatter},
     hash::{Hash, Hasher},
     mem::size_of,
 };
 
-use jvm::{ClassDefinition, ClassInstance, Field, JavaType, JavaValue, Result as JvmResult};
-use jvm_types::FieldAccessFlags;
+use jvm::{ClassDefinition, ClassInstance, Field, JavaValue, Result as JvmResult};
+use jvm_types::{FieldAccessFlags, JavaType};
 use wipi_types::lgt::java::{
     LgtJavaClass as RawJavaClass, LgtJavaClassDescriptor as RawJavaClassDescriptor, LgtJavaClassField as RawJavaField,
     LgtJavaClassInstance as RawJavaClassInstance,
@@ -252,29 +252,6 @@ impl ClassInstance for JavaClassInstance {
         Ok(self
             .read_field(word_index, address, descriptor, || format!("{}{}", field.name(), field.descriptor()))
             .unwrap())
-    }
-
-    fn get_fields(&self, class: &dyn ClassDefinition, names: &[(&str, &str)]) -> JvmResult<Vec<Option<JavaValue>>> {
-        let mut values: Vec<Option<JavaValue>> = names.iter().map(|_| None).collect();
-        let Some(class) = class.as_any().downcast_ref::<JavaClassDefinition>() else {
-            return Ok(values);
-        };
-        // One pass over the field table, and of a field found only its value is read: the descriptor
-        // it was asked for by is the one it has.
-        class
-            .visit_instance_fields(names, |index, field| {
-                let is_open = values[index].is_none();
-                if is_open {
-                    let (name, descriptor) = names[index];
-                    let address = self.java_field_address(field)?;
-                    let value = self.read_field(field.word_index, address, descriptor.as_bytes()[0], || format!("{name}{descriptor}"))?;
-                    values[index] = Some(value);
-                }
-                Ok(is_open)
-            })
-            .unwrap();
-
-        Ok(values)
     }
 
     fn put_field(&mut self, field: &dyn Field, value: JavaValue) -> JvmResult<()> {

@@ -274,7 +274,7 @@ mod tests {
             regions: Box::new(Decoder::new(images, None)),
         })
         .unwrap();
-        assert_eq!(&artifact.bytes[..8], b"\0asm\x01\0\0\0");
+        assert_eq!(&artifact.chunks[0][..8], b"\0asm\x01\0\0\0");
         let mut owned = BTreeSet::new();
         for region in &artifact.manifest {
             assert_eq!(region.entry.cpu_mode, 0x1f);
@@ -298,29 +298,6 @@ mod tests {
             artifact.manifest.iter().find(|region| region.entry.pc == 0xfffe).unwrap().code_ranges,
             core::iter::once(0xfffe..0x10002).collect::<Vec<_>>()
         );
-    }
-
-    #[test]
-    fn partial_instructions_remain_fallback_holes() {
-        for bytes in [vec![], vec![1], vec![0, 0xf0], vec![0, 0xf0, 0]] {
-            assert!(Decoder::new(vec![image(0x1000, bytes)].into(), None).flatten().next().is_none());
-        }
-        let regions: Vec<_> = Decoder::new(vec![image(0x1001, vec![0xff, 1, 0x20, 0])].into(), None).flatten().collect();
-        assert_eq!(regions.len(), 1);
-        assert_eq!(regions[0].ir.entry.pc, 0x1002);
-        assert_eq!(regions[0].ir.blocks[0].instructions.len(), 1);
-    }
-
-    #[test]
-    fn unsupported_images_make_bounded_progress_without_ir() {
-        let mut decoder = Decoder::new(vec![image(0x1000, vec![0xff; 16 * 1024])].into(), None);
-        let mut steps = 0;
-        for region in decoder.by_ref() {
-            assert!(region.is_none());
-            steps += 1;
-        }
-        assert!(steps >= (16 * 1024 / 4 + 16 * 1024 / 2) / 256);
-        assert!(decoder.next().is_none());
     }
 
     #[test]

@@ -1,33 +1,24 @@
-use alloc::vec;
+use jvm::{ClassInstanceRef, Jvm, Result};
+use jvm_class_proto::{java_class, java_methods};
+use rustjava_runtime::classes::java::io::{DataInputStream, InputStream};
 
-use jvm_class_proto::JavaMethodProto;
-use jvm_types::{ClassAccessFlags, MethodAccessFlags};
-
-use wie_jvm_support::WieJavaClassProto;
+use wie_jvm_support::WieJvmContext;
 
 // interface javax.microedition.io.InputConnection
+#[java_class(
+    name = "javax/microedition/io/InputConnection",
+    implements("javax/microedition/io/Connection"),
+    public,
+    interface,
+    abstract
+)]
 pub struct InputConnection;
 
+#[java_methods]
 impl InputConnection {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "javax/microedition/io/InputConnection",
-            parent_class: None,
-            interfaces: vec!["javax/microedition/io/Connection"],
-            methods: vec![
-                JavaMethodProto::new_abstract(
-                    "openInputStream",
-                    "()Ljava/io/InputStream;",
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT,
-                ),
-                JavaMethodProto::new_abstract(
-                    "openDataInputStream",
-                    "()Ljava/io/DataInputStream;",
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::ABSTRACT,
-                ),
-            ],
-            fields: vec![],
-            access_flags: ClassAccessFlags::PUBLIC | ClassAccessFlags::INTERFACE | ClassAccessFlags::ABSTRACT,
-        }
-    }
+    #[method(public)]
+    async fn open_input_stream(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<ClassInstanceRef<InputStream>>;
+
+    #[method(public)]
+    async fn open_data_input_stream(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> Result<ClassInstanceRef<DataInputStream>>;
 }

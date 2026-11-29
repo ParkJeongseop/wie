@@ -1,11 +1,10 @@
-use alloc::{string::String as RustString, vec};
+use alloc::string::String as RustString;
 
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult, runtime::JavaLangString};
-use jvm_class_proto::{JavaFieldProto, JavaMethodProto};
-use jvm_types::{ClassAccessFlags, FieldAccessFlags, MethodAccessFlags};
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 use crate::classes::org::kwis::msp::{lcdui::Graphics, lwc::Component};
 
@@ -25,71 +24,45 @@ const TIMEOUT_INFINITE: i32 = -1;
 const DEFAULT_TIMEOUT_MILLIS: i32 = 3000;
 
 // class org.kwis.msp.lwc.DialogComponent
-pub struct DialogComponent;
+#[java_class(name = "org/kwis/msp/lwc/DialogComponent", extends = "org/kwis/msp/lwc/ShellComponent", public)]
+pub struct DialogComponent {
+    #[field(public, static)]
+    TYPE_NONE: i32,
+    #[field(public, static)]
+    TYPE_OK: i32,
+    #[field(public, static)]
+    TYPE_OK_CANCEL: i32,
+    #[field(public, static)]
+    DLG_TIMEOUT: i32,
+    #[field(public, static)]
+    DLG_OK: i32,
+    #[field(public, static)]
+    DLG_CANCEL: i32,
+    #[field(public, static)]
+    OK_BUTTON: i32,
+    #[field(public, static)]
+    CANCEL_BUTTON: i32,
+    #[field(public, static)]
+    TIMEOUT_INFINITE: i32,
+    #[field(protected)]
+    actionState: i32,
+    #[field(private)]
+    dialogType: i32,
+    #[field(private)]
+    timeout: i32,
+    #[field(private)]
+    title: ClassInstanceRef<String>,
+    #[field(private)]
+    dataComponent: ClassInstanceRef<Component>,
+    #[field(private)]
+    okString: ClassInstanceRef<String>,
+    #[field(private)]
+    cancelString: ClassInstanceRef<String>,
+}
 
+#[java_methods]
 impl DialogComponent {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "org/kwis/msp/lwc/DialogComponent",
-            parent_class: Some("org/kwis/msp/lwc/ShellComponent"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<clinit>", "()V", Self::cl_init, MethodAccessFlags::STATIC),
-                JavaMethodProto::new("<init>", "(I)V", Self::init, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "<init>",
-                    "(Lorg/kwis/msp/lwc/Component;Ljava/lang/String;I)V",
-                    Self::init_with_component,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new(
-                    "<init>",
-                    "(Lorg/kwis/msp/lwc/Component;Ljava/lang/String;IIIII)V",
-                    Self::init_with_bounds,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new("doModal", "()I", Self::do_modal, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("show", "()V", Self::show, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getActionState", "()I", Self::get_action_state, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("getTimeout", "()I", Self::get_timeout, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("setTimeout", "(I)V", Self::set_timeout, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new("setType", "(I)V", Self::set_type, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "setButtonString",
-                    "(ILjava/lang/String;)V",
-                    Self::set_button_string,
-                    MethodAccessFlags::PUBLIC,
-                ),
-                JavaMethodProto::new("layout", "()V", Self::layout, MethodAccessFlags::PUBLIC),
-                JavaMethodProto::new(
-                    "paintFrame",
-                    "(Lorg/kwis/msp/lcdui/Graphics;)V",
-                    Self::paint_frame,
-                    MethodAccessFlags::PROTECTED,
-                ),
-            ],
-            fields: vec![
-                JavaFieldProto::new("TYPE_NONE", "I", FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC),
-                JavaFieldProto::new("TYPE_OK", "I", FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC),
-                JavaFieldProto::new("TYPE_OK_CANCEL", "I", FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC),
-                JavaFieldProto::new("DLG_TIMEOUT", "I", FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC),
-                JavaFieldProto::new("DLG_OK", "I", FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC),
-                JavaFieldProto::new("DLG_CANCEL", "I", FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC),
-                JavaFieldProto::new("OK_BUTTON", "I", FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC),
-                JavaFieldProto::new("CANCEL_BUTTON", "I", FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC),
-                JavaFieldProto::new("TIMEOUT_INFINITE", "I", FieldAccessFlags::PUBLIC | FieldAccessFlags::STATIC),
-                JavaFieldProto::new("actionState", "I", FieldAccessFlags::PROTECTED),
-                JavaFieldProto::new("dialogType", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("timeout", "I", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("title", "Ljava/lang/String;", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("dataComponent", "Lorg/kwis/msp/lwc/Component;", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("okString", "Ljava/lang/String;", FieldAccessFlags::PRIVATE),
-                JavaFieldProto::new("cancelString", "Ljava/lang/String;", FieldAccessFlags::PRIVATE),
-            ],
-            access_flags: ClassAccessFlags::PUBLIC,
-        }
-    }
-
+    #[method(static_initializer)]
     async fn cl_init(jvm: &Jvm, _: &mut WieJvmContext) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.DialogComponent::<clinit>");
 
@@ -107,6 +80,7 @@ impl DialogComponent {
         Ok(())
     }
 
+    #[method(constructor, public)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, r#type: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.DialogComponent::<init>({this:?}, {type})");
 
@@ -114,6 +88,7 @@ impl DialogComponent {
         Self::store(jvm, &mut this, None.into(), None.into(), r#type).await
     }
 
+    #[method(constructor, public)]
     async fn init_with_component(
         jvm: &Jvm,
         _: &mut WieJvmContext,
@@ -129,6 +104,7 @@ impl DialogComponent {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[method(constructor, public)]
     async fn init_with_bounds(
         jvm: &Jvm,
         _: &mut WieJvmContext,
@@ -191,6 +167,7 @@ impl DialogComponent {
     }
 
     // TODO: the modal answer. See the comment at the call site in do_modal.
+    #[method(public)]
     async fn do_modal(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         let r#type: i32 = jvm.get_field(&this, "org/kwis/msp/lwc/DialogComponent", "dialogType", "I").await?;
         let title = Self::title(jvm, &this).await?;
@@ -206,6 +183,7 @@ impl DialogComponent {
         Ok(action)
     }
 
+    #[method(public)]
     async fn show(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         let title = Self::title(jvm, &this).await?;
         tracing::warn!("stub org.kwis.msp.lwc.DialogComponent::show({this:?}) title {title:?}");
@@ -213,18 +191,21 @@ impl DialogComponent {
         Ok(())
     }
 
+    #[method(public)]
     async fn get_action_state(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("org.kwis.msp.lwc.DialogComponent::getActionState({this:?})");
 
         jvm.get_field(&this, "org/kwis/msp/lwc/DialogComponent", "actionState", "I").await
     }
 
+    #[method(public)]
     async fn get_timeout(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<i32> {
         tracing::debug!("org.kwis.msp.lwc.DialogComponent::getTimeout({this:?})");
 
         jvm.get_field(&this, "org/kwis/msp/lwc/DialogComponent", "timeout", "I").await
     }
 
+    #[method(public)]
     async fn set_timeout(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, timeout: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.DialogComponent::setTimeout({this:?}, {timeout})");
 
@@ -232,12 +213,14 @@ impl DialogComponent {
             .await
     }
 
+    #[method(public)]
     async fn set_type(jvm: &Jvm, _: &mut WieJvmContext, mut this: ClassInstanceRef<Self>, r#type: i32) -> JvmResult<()> {
         tracing::debug!("org.kwis.msp.lwc.DialogComponent::setType({this:?}, {type})");
 
         Self::apply_type(jvm, &mut this, r#type).await
     }
 
+    #[method(public)]
     async fn set_button_string(
         jvm: &Jvm,
         _: &mut WieJvmContext,
@@ -264,12 +247,14 @@ impl DialogComponent {
     }
 
     // Child layout; LWC geometry is not modeled yet (see ContainerComponent::validate).
+    #[method(public)]
     async fn layout(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("stub org.kwis.msp.lwc.DialogComponent::layout({this:?})");
 
         Ok(())
     }
 
+    #[method(protected)]
     async fn paint_frame(_: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, graphics: ClassInstanceRef<Graphics>) -> JvmResult<()> {
         tracing::debug!("stub org.kwis.msp.lwc.DialogComponent::paintFrame({this:?}, {graphics:?})");
 

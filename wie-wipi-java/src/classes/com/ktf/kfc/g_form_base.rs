@@ -1,29 +1,16 @@
-use alloc::vec;
-
 use jvm::{ClassInstanceRef, Jvm, Result as JvmResult};
-use jvm_class_proto::JavaMethodProto;
+use jvm_class_proto::{java_class, java_methods};
 use rustjava_runtime::classes::java::lang::String;
 
-use wie_jvm_support::{WieJavaClassProto, WieJvmContext};
+use wie_jvm_support::WieJvmContext;
 
 // class com.ktf.kfc.GFormBase
+#[java_class(name = "com/ktf/kfc/GFormBase", extends = "com/ktf/kfc/GForm")]
 pub struct GFormBase;
 
+#[java_methods]
 impl GFormBase {
-    pub fn as_proto() -> WieJavaClassProto {
-        WieJavaClassProto {
-            name: "com/ktf/kfc/GFormBase",
-            parent_class: Some("com/ktf/kfc/GForm"),
-            interfaces: vec![],
-            methods: vec![
-                JavaMethodProto::new("<init>", "()V", Self::init, Default::default()),
-                JavaMethodProto::new("<init>", "(Ljava/lang/String;)V", Self::init_with_title, Default::default()),
-            ],
-            fields: vec![],
-            access_flags: Default::default(),
-        }
-    }
-
+    #[method(constructor)]
     async fn init(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GFormBase::<init>({this:?})");
 
@@ -32,6 +19,7 @@ impl GFormBase {
         Ok(())
     }
 
+    #[method(constructor)]
     async fn init_with_title(jvm: &Jvm, _: &mut WieJvmContext, this: ClassInstanceRef<Self>, title: ClassInstanceRef<String>) -> JvmResult<()> {
         tracing::debug!("com.ktf.kfc.GFormBase::<init>({this:?}, {title:?})");
 
