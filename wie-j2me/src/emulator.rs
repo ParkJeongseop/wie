@@ -12,13 +12,14 @@ use jvm::{
     runtime::{JavaIoInputStream, JavaLangClassLoader, JavaLangString},
 };
 
-use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, Options, Platform, System, extract_zip};
-use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation};
+use wie_backend::{DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, JavaHeap, Options, Platform, System, extract_zip};
+use wie_jvm_support::{JvmSupport, RustJavaHeap, RustJavaJvmImplementation};
 use wie_midp::classes::net::wie::MIDPKeyCode;
 use wie_util::{Result, WieError};
 
 pub struct J2MEEmulator {
     system: System,
+    heap: RustJavaHeap,
 }
 
 impl J2MEEmulator {
@@ -131,9 +132,11 @@ impl J2MEEmulator {
         let jar_filename = jar_filename.to_owned();
         let phone_number = phone_number.unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
 
-        system.spawn(async move || Self::do_start(&system_clone, jar_filename, properties, main_class_name, &phone_number).await);
+        let heap = RustJavaHeap::default();
+        let heap_clone = heap.clone();
+        system.spawn(async move || Self::do_start(&system_clone, jar_filename, properties, main_class_name, &phone_number, &heap_clone).await);
 
-        Ok(J2MEEmulator { system })
+        Ok(J2MEEmulator { system, heap })
     }
 
     #[tracing::instrument(name = "start", skip_all)]
@@ -143,6 +146,7 @@ impl J2MEEmulator {
         properties: BTreeMap<String, String>,
         main_class_name: Option<String>,
         phone_number: &str,
+        heap: &RustJavaHeap,
     ) -> Result<()> {
         // What the platform reports to a MIDlet follows LG Telecom's ez-java handsets, the J2ME
         // platform of our titles; the values are the ones LG's own emulator carries. Its key codes
@@ -197,6 +201,7 @@ impl J2MEEmulator {
             wie_mmpp::get_protos().into(),
         ];
         let jvm = JvmSupport::new_jvm(system, Some(&jar_filename), Box::new(protos), &properties, RustJavaJvmImplementation).await?;
+        heap.attach(&jvm);
 
         // The manifest in the JAR carries the suite's attributes and names its MIDlet. Attributes the
         // descriptor also gave keep the descriptor's value, except the MIDlet class: a descriptor
@@ -272,6 +277,10 @@ impl Emulator for J2MEEmulator {
 
     fn tick(&mut self) -> Result<()> {
         self.system.tick()
+    }
+
+    fn java_heap(&self) -> Option<&dyn JavaHeap> {
+        Some(&self.heap)
     }
 }
 

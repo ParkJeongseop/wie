@@ -345,6 +345,15 @@ runs them on `wie_midp` + `wie_mmpp`.
   ez-java 105 keep every status (LGT 게임빌2010프로야구 and SK-VM
   택티컬퀘스트 improved); frame differences are the task order of the new
   executor, and text positions are unchanged.
+- **Java titles expose their heap to the front end** (2026-12-01):
+  `Emulator::java_heap` gives a front end the integers of a J2ME or SK-VM
+  title (static fields of loaded classes, fields of live objects, elements of
+  primitive arrays) to find and change, as `Emulator::memory` does for the
+  ARM platforms. `RustJavaHeap` walks the VM's own classes and objects
+  (RustJava `Jvm::class_names`/`heap_objects`); a slot is a class and an
+  index, or an object identity and an index, and a write converts to the
+  slot's type. Checked with the app's cheats: freezing the demo MIDlet's miss
+  count shows it on screen, and an SK-VM title searches in about 20 ms.
 - **Text entry goes through the host** (2026-12-01): since the sync the WIPI
   C input method, the WIPI Java `InputMethodHandler` and SK-VM's
   `XTextField` take typed text from the platform's text entry instead of the

@@ -2,6 +2,7 @@
 extern crate alloc;
 
 mod context;
+mod heap;
 mod jvm_implementation;
 pub mod native;
 mod runtime;
@@ -23,6 +24,7 @@ use wie_backend::System;
 use wie_util::{Result, WieError};
 
 pub use context::{WieJavaClassProto, WieJvmContext};
+pub use heap::RustJavaHeap;
 pub use jvm_implementation::{JvmImplementation, RustJavaJvmImplementation};
 use runtime::JvmRuntime;
 

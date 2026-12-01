@@ -43,6 +43,11 @@ pub trait Emulator {
     fn memory(&mut self) -> Option<&mut dyn GuestMemory> {
         None
     }
+    /// The title's heap, on a platform that runs the title on a Java VM. A front end inspects and
+    /// patches a running title through it.
+    fn java_heap(&self) -> Option<&dyn JavaHeap> {
+        None
+    }
 }
 
 /// Memory of a title that runs on an emulated CPU.
@@ -50,6 +55,25 @@ pub trait GuestMemory: ByteRead + ByteWrite {
     /// Address ranges holding the title's own data: its loaded image and the heap blocks it has
     /// allocated.
     fn data_ranges(&self) -> Result<Vec<Range<u32>>>;
+}
+
+/// A place in a Java heap that holds an integer: a static field of a class, or a field or an
+/// array element of an object. `index` counts the integer places of its class or object.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum HeapSlot {
+    Static { class: String, index: u32 },
+    Object { identity: usize, index: u32 },
+}
+
+/// Heap of a title that runs on a Java VM. Integers are its `boolean`, `byte`, `char`, `short`,
+/// `int` and `long` values, each with its descriptor character.
+pub trait JavaHeap {
+    /// Calls `visit` with every integer the heap holds.
+    fn visit_integers(&self, visit: &mut dyn FnMut(HeapSlot, u8, i64)) -> Result<()>;
+    /// The integers in `slots`, `None` for a slot that is gone.
+    fn get_integers(&self, slots: &[HeapSlot]) -> Result<Vec<Option<i64>>>;
+    /// Stores `value` in `slot`, converted to the slot's type. False when the slot is gone.
+    fn put_integer(&self, slot: &HeapSlot, value: i64) -> Result<bool>;
 }
 
 pub struct ProfileSample {

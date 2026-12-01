@@ -12,11 +12,11 @@ use encoding_rs::EUC_KR;
 use jvm::{Result as JvmResult, runtime::JavaLangString};
 
 use wie_backend::{
-    DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, Options, Platform, System,
+    DEFAULT_PHONE_NUMBER, DefaultTaskRunner, Emulator, Event, JavaHeap, Options, Platform, System,
     canvas::{decode_res, encode_png},
     extract_zip,
 };
-use wie_jvm_support::{JvmSupport, RustJavaJvmImplementation};
+use wie_jvm_support::{JvmSupport, RustJavaHeap, RustJavaJvmImplementation};
 use wie_util::{Result, WieError};
 
 /// The carrier this platform reports. The Xce DRM below rebuilds the full number from it and the
@@ -84,6 +84,7 @@ fn reconstruct_subscriber_number(min: &str, carrier: &str) -> String {
 
 pub struct SktEmulator {
     system: System,
+    heap: RustJavaHeap,
 }
 
 impl SktEmulator {
@@ -195,9 +196,11 @@ impl SktEmulator {
         let jar_filename_clone = jar_filename.to_owned();
         let phone_number = phone_number.unwrap_or_else(|| DEFAULT_PHONE_NUMBER.into());
 
-        system.spawn(async move || Self::do_start(&system_clone, jar_filename_clone, properties, main_class_name, &phone_number).await);
+        let heap = RustJavaHeap::default();
+        let heap_clone = heap.clone();
+        system.spawn(async move || Self::do_start(&system_clone, jar_filename_clone, properties, main_class_name, &phone_number, &heap_clone).await);
 
-        Ok(Self { system })
+        Ok(Self { system, heap })
     }
 
     #[tracing::instrument(name = "start", skip_all)]
@@ -207,6 +210,7 @@ impl SktEmulator {
         properties: BTreeMap<String, String>,
         main_class_name: Option<String>,
         phone_number: &str,
+        heap: &RustJavaHeap,
     ) -> Result<()> {
         let mut properties = properties;
         authorize_xce_drm(&mut properties, phone_number, DEVICE_CARRIER);
@@ -247,6 +251,7 @@ impl SktEmulator {
             wie_wipi_java::get_protos().into(),
         ];
         let jvm = JvmSupport::new_jvm(system, Some(&jar_filename), Box::new(protos), &properties, RustJavaJvmImplementation).await?;
+        heap.attach(&jvm);
 
         let main_class_name = if let Some(x) = main_class_name {
             x.replace('.', "/")
@@ -286,6 +291,10 @@ impl Emulator for SktEmulator {
 
     fn tick(&mut self) -> Result<()> {
         self.system.tick()
+    }
+
+    fn java_heap(&self) -> Option<&dyn JavaHeap> {
+        Some(&self.heap)
     }
 }
 
