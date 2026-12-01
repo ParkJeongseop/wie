@@ -345,6 +345,17 @@ runs them on `wie_midp` + `wie_mmpp`.
   ez-java 105 keep every status (LGT 게임빌2010프로야구 and SK-VM
   택티컬퀘스트 improved); frame differences are the task order of the new
   executor, and text positions are unchanged.
+- **Text entry goes through the host** (2026-12-01): since the sync the WIPI
+  C input method, the WIPI Java `InputMethodHandler` and SK-VM's
+  `XTextField` take typed text from the platform's text entry instead of the
+  placeholder ("temp") or the bare key character they used to commit. Two
+  cases must not reach the host: LGT 그랜드체이스 feeds `MC_imHandleInput` a
+  '1' of its own while setting the method up (a text entry opened at
+  launch), and KTF 대통령타이쿤 passes every key of its name field to
+  `notifyKeyInput` (DOWN and CLR opened one too). The C method asks only for
+  the key the user pressed last (`EventQueue::last_keydown`), the Java
+  handler only for 0-9, `*` and `#`. Checked on 대통령타이쿤 and
+  생과일타이쿤파이널's name entries, where the typed name lands in the field.
 - **The older KTF client images run** (2026-11-29): 텐가이, 영웅전설3 하얀마녀
   and 테일즈판타지 stopped at "Unsupported KTF client.bin format". Their
   `client.bin` is a relocatable module from an earlier generation of the
