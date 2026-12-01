@@ -112,6 +112,7 @@ impl Event {
 #[derive(Default)]
 pub struct EventQueue {
     events: VecDeque<Event>,
+    last_keydown: Option<KeyCode>,
 }
 
 impl EventQueue {
@@ -132,7 +133,16 @@ impl EventQueue {
     }
 
     pub fn pop(&mut self) -> Option<Event> {
-        self.events.pop_front()
+        let event = self.events.pop_front();
+        if let Some(Event::Keydown(key)) = event {
+            self.last_keydown = Some(key);
+        }
+        event
+    }
+
+    /// The key the user pressed last, once its press has been taken from the queue.
+    pub fn last_keydown(&self) -> Option<KeyCode> {
+        self.last_keydown
     }
 }
 
@@ -154,7 +164,9 @@ mod tests {
         }
         queue.push(Event::Keyup(KeyCode::DOWN));
 
+        assert_eq!(queue.last_keydown(), None);
         assert!(matches!(queue.pop(), Some(Event::Keydown(KeyCode::DOWN))));
+        assert_eq!(queue.last_keydown(), Some(KeyCode::DOWN));
         assert!(matches!(queue.pop(), Some(Event::Keyrepeat(KeyCode::DOWN))));
         assert!(matches!(queue.pop(), Some(Event::Keyup(KeyCode::DOWN))));
         assert!(matches!(queue.pop(), Some(Event::Redraw)));

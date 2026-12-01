@@ -86,6 +86,12 @@ pub async fn handle_input(
     let text = match continuation {
         Some(text) => text,
         None => {
+            // Titles also feed the method a key of their own while setting it up; only a key the user
+            // pressed asks the host for text.
+            let pressed = KeyCode::parse(char::from(key as u8).encode_utf8(&mut [0; 4]));
+            if context.system().event_queue().last_keydown() != Some(pressed) {
+                return Ok(0);
+            }
             let Some(text) = context.system().platform().text_input("").await else {
                 return Ok(0);
             };
@@ -162,6 +168,11 @@ mod tests {
         let platform = TestPlatform::new().with_text_input("😀가a");
         let system = System::new(Box::new(platform), "test-pid", "test-aid", DefaultTaskRunner);
         let mut context = TestContext::with_system(system.clone());
+        // A key the title feeds in itself, with nothing pressed, does not ask for text.
+        write_generic(&mut context, 0x1000, [0xccccccccu32, 0, 0xcccccccc, 1])?;
+        assert_eq!(handle_input(&mut context, b'1'.into(), 502, 0x1000, 0x1004, 0x1008, 0x100c).await?, 0);
+        system.event_queue().push(Event::Keydown(KeyCode::NUM5));
+        assert!(matches!(system.event_queue().pop(), Some(Event::Keydown(KeyCode::NUM5))));
         for (key, event, expected) in [
             (b'5', 2, b"\xb0\xa1".as_slice()),
             (b'2', 502, b"a"),
