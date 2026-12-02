@@ -32,6 +32,7 @@ See also `CONTRIBUTING.md`.
 | `wie_skvm` | `com.skt.m.*`, `com.xce.*` | ~65% of 262 methods; every class, method and field the 90 SKT titles link against | Device control, SISImage, 3D, SMS |
 | `wie_midp` | `javax.microedition.*` | ~60% | Alert/Form/Command, media.control |
 | `wie_mmpp` | LGT `mmpp.*` (LG MMPP) | 8 of 14 classes; everything the 105 ez-java titles link against | TextFieldX Hangul/symbol input, MathFP trigonometry, `mmpp.media.phrase`, Beep, LED |
+| `wie_gvm` | SKT GVM (`.sgs` bytecode) | all 80 core opcodes; the drawing, text, resource, string, formatting, timer, number, saved-word and SMAF services; host requests answered as a handset without a network | text entry, network and download services, SIS/SAF images, MIDI and older sound formats |
 | carrier ext | KTF `kfc`/`wec` | 0% | entire namespaces unimplemented |
 
 ## WIPI-C (`wie_wipi_c`)
@@ -277,6 +278,32 @@ Device, SISImage and 3D are thin.
   for SIZE_SMALL, SIZE_MEDIUM and SIZE_LARGE, `wie.midp.softkeyBand` gives the
   rows at the bottom of the display that a Canvas does not report (see "An SK-VM
   Canvas is sixteen rows shorter than the display" below).
+
+## SKT GVM (`wie_gvm`)
+
+SK Telecom's platform before SK-VM: a script (`.sgs`) of byte code for a
+small stack machine with 16-bit words, interpreted with a library of services.
+`GvmEmulator::loadable_archive` takes an archive with an `.sgs` file.
+
+- **Script**: the header holds the title (0x0a), the eight event entries
+  (start, exit, timer, key, three data events and system events, 0x1c) and the
+  ranges of the variable and resource tables (0x2c). Variables of kind 0 stay
+  in the image; the rest, and resources of kind 1, are copied into a 16 KiB
+  heap, which resizable resources share.
+- **Events**: start (argument 2: a handset without a network session), key
+  presses (digits 0-9, `*` 0x0a, `#` 0x0b, clear 0x0c, soft keys 0x0d/0x0e,
+  directions 0x10-0x13, select 0x14), three timers with timer 0 advancing the
+  tick variables 3-6 and the colour animation phase, and system events the
+  services ask for. Errors stop the script as the original player does.
+- **Drawing**: a 128x160 RGB332 buffer; 182 script colours in seven brightness
+  banks and six animation phases; lines, rectangles, ellipses, rounded
+  rectangles, bitmaps of kinds 2-8 with palette overrides and mirroring, a
+  sprite queue, scrolling, a backup buffer and a clip rectangle. Text is drawn
+  in the original's fixed byte cells with the platform font.
+- **Not implemented**: text entry (0x8f/0xd1 deliver system event 2 at once),
+  network, SMS and download services (answered as unavailable), SIS/SAF
+  images (0xe2, 0xe6-0xe8 answer -1), sound formats other than SMAF, and
+  pointer input.
 
 ## LG MMPP / ez-java (`wie_mmpp`, `wie_j2me`)
 

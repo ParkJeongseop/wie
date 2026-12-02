@@ -1,0 +1,14 @@
+[package]
+name = "wie-gvm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+repository.workspace = true
+
+[dependencies]
+encoding_rs = { workspace = true }
+tracing = { workspace = true }
+
+wie-backend = { workspace = true }
+wie-util = { workspace = true }

@@ -7924,6 +7924,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wie-gvm"
+version = "0.2.35"
+dependencies = [
+ "encoding_rs",
+ "tracing",
+ "wie-backend",
+ "wie-util",
+]
+
+[[package]]
 name = "wie-j2me"
 version = "0.2.35"
 dependencies = [
