@@ -102,7 +102,16 @@ pub fn draw_line(
     clip: Clip,
     alpha: u8,
 ) -> Result<()> {
-    write_canvas(context, framebuffer, alpha, |canvas| canvas.draw_line(x1, y1, x2, y2, color, clip))
+    // A line only touches the rows between its ends; drawn on a canvas of those rows, it is moved up
+    // by the canvas's first row, which neither its clipping to the canvas nor its rasterization
+    // notices (both work on the differences between the ends).
+    let top = y1.min(y2);
+    let height = (y1.max(y2) as i64 - top as i64 + 1).min(u32::MAX as i64) as u32;
+    write_rows(context, framebuffer, top, height, clip, alpha, |canvas, y, clip| {
+        // the canvas only starts below row 0 when both ends are below it, so this stays in range
+        let shift = y - top;
+        canvas.draw_line(x1, y1 + shift, x2, y2 + shift, color, clip)
+    })
 }
 
 pub fn draw_rect(
@@ -116,7 +125,9 @@ pub fn draw_rect(
     clip: Clip,
     alpha: u8,
 ) -> Result<()> {
-    write_canvas(context, framebuffer, alpha, |canvas| canvas.draw_rect(x, y, width, height, color, clip))
+    write_rows(context, framebuffer, y, height, clip, alpha, |canvas, y, clip| {
+        canvas.draw_rect(x, y, width, height, color, clip)
+    })
 }
 
 pub fn draw_arc(
