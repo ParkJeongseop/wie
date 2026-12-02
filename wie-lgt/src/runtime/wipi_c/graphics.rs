@@ -364,19 +364,25 @@ fn decode_image_rgb565(context: &mut dyn WIPICContext, buf: WIPICIndirectPtr, of
     }))
 }
 
-/// An image backing's pixels with the alpha its encoding declared (see `decode_image_rgb565`), for
-/// the platform's own draws.
-fn image_with_alpha(context: &mut dyn WIPICContext, backing: &FrameBuffer) -> Result<Box<dyn Image>> {
+/// The part of an image backing a draw reaches, with the alpha its encoding declared (see
+/// `decode_image_rgb565`), for the platform's own draws. Returns the image and where `source`
+/// starts in it.
+fn image_with_alpha(context: &mut dyn WIPICContext, backing: &FrameBuffer, source: Clip) -> Result<(Box<dyn Image>, i32, i32)> {
     if backing.0.bpp != 16 {
-        return backing.image(context);
+        return Ok((backing.image(context)?, 0, 0));
     }
 
-    let count = (backing.0.width as usize) * (backing.0.height as usize);
-    let mut raw = vec![0u8; count * 3];
-    context.read_bytes(context.data_ptr(backing.0.buf)?, &mut raw)?;
-    let (pixels, alpha) = raw.split_at(count * 2);
+    let region = source.intersect(&Clip {
+        x: 0,
+        y: 0,
+        width: backing.0.width,
+        height: backing.0.height,
+    });
+    let pixels = context.data_ptr(backing.0.buf)?;
+    let alpha = pixels + backing.0.width * backing.0.height * 2;
+    let image = Rgb565Image::read_region(context, pixels, Some(alpha), backing.0.width, region)?;
 
-    Ok(Rgb565Image::compose(backing.0.width, backing.0.height, pixels, alpha))
+    Ok((image, region.x, region.y))
 }
 
 pub async fn get_screen_framebuffer(context: &mut dyn WIPICContext, kind: WIPICWord) -> Result<WIPICIndirectPtr> {
@@ -803,7 +809,17 @@ pub async fn draw_image(
         return Ok(());
     }
     let backing = image_framebuffer(context, ptr_image)?;
-    let source = image_with_alpha(context, &backing)?;
+    let (source, origin_x, origin_y) = image_with_alpha(
+        context,
+        &backing,
+        Clip {
+            x: source_x,
+            y: source_y,
+            width: width as u32,
+            height: height as u32,
+        },
+    )?;
+    let (source_x, source_y) = (source_x - origin_x, source_y - origin_y);
     let resolved = resolve_framebuffer(context, dst)?;
     let graphics = resolve_context(context, &resolved, ptr_graphics)?;
     primitives::draw_image(

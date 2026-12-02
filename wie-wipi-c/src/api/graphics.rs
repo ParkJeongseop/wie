@@ -616,7 +616,18 @@ pub async fn draw_image(
     let framebuffer = FrameBuffer(read_generic(context, context.data_ptr(framebuffer)?)?);
     let image: ImageRecord = read_generic(context, context.data_ptr(image)?)?;
 
-    let src_image = image_with_mask(context, &image)?;
+    let (src_image, origin_x, origin_y) = image_with_mask(
+        context,
+        &image,
+        Clip {
+            x: sx,
+            y: sy,
+            // the same bounds the draw below uses
+            width: w as _,
+            height: h as _,
+        },
+    )?;
+    let (sx, sy) = (sx - origin_x, sy - origin_y);
     let clip = Clip {
         x: dx as _,
         y: dy as _,

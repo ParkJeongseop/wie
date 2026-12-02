@@ -1,7 +1,7 @@
-use alloc::{boxed::Box, vec, vec::Vec};
+use alloc::{borrow::Cow, boxed::Box, vec, vec::Vec};
 
-use bytemuck::{Pod, Zeroable};
-use wie_backend::canvas::{ArgbPixel, Color, Image, PixelType, Rgb565Pixel, VecImageBuffer, decode_image};
+use bytemuck::{Pod, Zeroable, cast_slice};
+use wie_backend::canvas::{ArgbPixel, Clip, Color, Image, PixelType, Rgb565Pixel, decode_image};
 use wie_util::{Result, WieError, read_generic, write_generic};
 
 use wipi_types::wipic::{WIPICFramebuffer, WIPICIndirectPtr, WIPICWord};
@@ -64,22 +64,43 @@ impl Rgb565Image {
         })
     }
 
-    pub fn is_opaque(&self) -> bool {
-        self.alpha.iter().all(|&a| a == 0xff)
+    /// The part of an RGB565 image a draw reaches, read out of guest memory to be drawn: `pixels`
+    /// is `stride` pixels a row, and `alpha`, one byte per pixel with the same stride, is its
+    /// alpha (without it, 0xf81f is the transparent key). Titles draw small sprites out of large
+    /// sheets, and the draw clips its source to the image bounds anyway, so only `region` (already
+    /// within the image) is read.
+    pub fn read_region(
+        context: &mut dyn WIPICContext,
+        pixels: WIPICWord,
+        alpha: Option<WIPICWord>,
+        stride: u32,
+        region: Clip,
+    ) -> Result<Box<dyn Image>> {
+        let count = region.width as usize * region.height as usize;
+        let mut rgb = vec![0u8; count * 2];
+        read_rows(context, pixels, stride as usize * 2, region, 2, &mut rgb)?;
+        let alpha = match alpha {
+            Some(alpha) => {
+                let mut bytes = vec![0u8; count];
+                read_rows(context, alpha, stride as usize, region, 1, &mut bytes)?;
+                bytes
+            }
+            None => rgb
+                .chunks_exact(2)
+                .map(|pixel| if u16::from_le_bytes([pixel[0], pixel[1]]) == 0xf81f { 0 } else { 0xff })
+                .collect(),
+        };
+
+        Ok(Box::new(MaskedImage {
+            width: region.width,
+            height: region.height,
+            pixels: rgb,
+            alpha,
+        }))
     }
 
-    /// Composes RGB565 pixels and their alpha bytes back into an image the platform draws with.
-    pub fn compose(width: u32, height: u32, pixels: &[u8], alpha: &[u8]) -> Box<dyn Image> {
-        let argb = pixels
-            .chunks_exact(2)
-            .zip(alpha)
-            .map(|(rgb, &a)| {
-                let color = Rgb565Pixel::to_color(u16::from_le_bytes([rgb[0], rgb[1]]));
-                ArgbPixel::from_color(Color { a, ..color })
-            })
-            .collect();
-
-        Box::new(VecImageBuffer::<ArgbPixel>::from_raw(width, height, argb))
+    pub fn is_opaque(&self) -> bool {
+        self.alpha.iter().all(|&a| a == 0xff)
     }
 }
 
@@ -147,26 +168,122 @@ pub fn decode_image_framebuffer(context: &mut dyn WIPICContext, buf: WIPICIndire
 /// palette PNG glyphs without a `tRNS`, the bitmaps 헬싱 builds from its own format — and draw them
 /// through `MC_grpDrawImage`. The key is applied here rather than as a mask on the record: titles
 /// that blit for themselves read the mask handle (폴라폴리2007), and one more mask changes their path.
-pub fn image_with_mask(context: &mut dyn WIPICContext, record: &ImageRecord) -> Result<Box<dyn Image>> {
+pub fn image_with_mask(context: &mut dyn WIPICContext, record: &ImageRecord, source: Clip) -> Result<(Box<dyn Image>, i32, i32)> {
     let img = FrameBuffer(read_generic(context, context.data_ptr(record.img)?)?);
     if img.0.bpp != 16 {
-        return img.image(context);
+        return Ok((img.image(context)?, 0, 0));
     }
 
-    let count = (img.0.width as usize) * (img.0.height as usize);
-    let mut pixels = vec![0u8; count * 2];
-    context.read_bytes(context.data_ptr(img.0.buf)?, &mut pixels)?;
+    let region = source.intersect(&Clip {
+        x: 0,
+        y: 0,
+        width: img.0.width,
+        height: img.0.height,
+    });
     let alpha = if record.mask.0 == 0 {
-        pixels
-            .chunks_exact(2)
-            .map(|pixel| if u16::from_le_bytes([pixel[0], pixel[1]]) == 0xf81f { 0 } else { 0xff })
-            .collect()
+        None
     } else {
         let mask: WIPICFramebuffer = read_generic(context, context.data_ptr(record.mask)?)?;
-        let mut alpha = vec![0u8; count];
-        context.read_bytes(context.data_ptr(mask.buf)?, &mut alpha)?;
-        alpha
+        Some(context.data_ptr(mask.buf)?)
     };
+    let pixels = context.data_ptr(img.0.buf)?;
+    let image = Rgb565Image::read_region(context, pixels, alpha, img.0.width, region)?;
 
-    Ok(Rgb565Image::compose(img.0.width, img.0.height, &pixels, &alpha))
+    Ok((image, region.x, region.y))
+}
+
+/// Copies the rows of `region` (in pixels) out of a buffer of `row_bytes` per row into `out`
+fn read_rows(context: &mut dyn WIPICContext, base: WIPICWord, row_bytes: usize, region: Clip, pixel_bytes: usize, out: &mut [u8]) -> Result<()> {
+    let width = region.width as usize * pixel_bytes;
+    if width == 0 {
+        return Ok(());
+    }
+    if width == row_bytes {
+        return context.read_bytes(base + (region.y as usize * row_bytes) as WIPICWord, out).map(|_| ());
+    }
+    for (row, chunk) in out.chunks_exact_mut(width).enumerate() {
+        let offset = (region.y as usize + row) * row_bytes + region.x as usize * pixel_bytes;
+        context.read_bytes(base + offset as WIPICWord, chunk)?;
+    }
+
+    Ok(())
+}
+
+/// RGB565 pixels (little endian) and their alpha bytes, drawn without converting the whole image
+/// first: an image draw reads each pixel once, and building a 32-bit copy of every drawn region
+/// was most of a frame for titles that draw many sprites.
+struct MaskedImage {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+    alpha: Vec<u8>,
+}
+
+// `Rgb565Pixel::to_color`'s expansion of 5- and 6-bit channels, by table: an image draw converts
+// every pixel it reaches
+const fn expand<const N: usize>(max: u32) -> [u8; N] {
+    let mut table = [0; N];
+    let mut i = 0;
+    while i < N {
+        table[i] = ((i as u32 * 255 + max / 2) / max) as u8;
+        i += 1;
+    }
+    table
+}
+const FIVE_BITS: [u8; 32] = expand::<32>(31);
+const SIX_BITS: [u8; 64] = expand::<64>(63);
+
+impl MaskedImage {
+    fn color(&self, index: usize) -> Color {
+        let raw = u16::from_le_bytes([self.pixels[index * 2], self.pixels[index * 2 + 1]]) as usize;
+
+        Color {
+            a: self.alpha[index],
+            r: FIVE_BITS[raw >> 11],
+            g: SIX_BITS[(raw >> 5) & 0x3f],
+            b: FIVE_BITS[raw & 0x1f],
+        }
+    }
+}
+
+impl Image for MaskedImage {
+    fn width(&self) -> u32 {
+        self.width
+    }
+
+    fn height(&self) -> u32 {
+        self.height
+    }
+
+    fn bytes_per_pixel(&self) -> u32 {
+        4
+    }
+
+    fn get_pixel(&self, x: i32, y: i32) -> Color {
+        self.color((y as u32 * self.width + x as u32) as usize)
+    }
+
+    fn get_pixels(&self, x: i32, y: i32, colors: &mut [Color]) {
+        let offset = (y as u32 * self.width + x as u32) as usize;
+        let pixels = self.pixels[offset * 2..].chunks_exact(2);
+        for ((color, pixel), &a) in colors.iter_mut().zip(pixels).zip(&self.alpha[offset..]) {
+            let raw = u16::from_le_bytes([pixel[0], pixel[1]]) as usize;
+            *color = Color {
+                a,
+                r: FIVE_BITS[raw >> 11],
+                g: SIX_BITS[(raw >> 5) & 0x3f],
+                b: FIVE_BITS[raw & 0x1f],
+            };
+        }
+    }
+
+    fn raw(&self) -> Cow<'_, [u8]> {
+        let argb: Vec<u32> = (0..self.alpha.len()).map(|index| ArgbPixel::from_color(self.color(index))).collect();
+
+        Cow::Owned(cast_slice(&argb).to_vec())
+    }
+
+    fn colors(&self) -> Vec<Color> {
+        (0..self.alpha.len()).map(|index| self.color(index)).collect()
+    }
 }
