@@ -1,10 +1,4 @@
-use alloc::{
-    boxed::Box,
-    collections::{BTreeMap, BTreeSet},
-    format,
-    sync::Arc,
-    vec::Vec,
-};
+use alloc::{boxed::Box, collections::BTreeMap, format, sync::Arc, vec::Vec};
 use core::{
     mem::size_of,
     ops::{Deref, DerefMut},
@@ -108,21 +102,35 @@ impl ExternalRoots for KtfJvmImplementation {
             let (_, lr) = core.read_pc_lr()?;
             ().write(core, lr)
         })?;
-        let words = core.stack_words()?.into_iter().collect::<BTreeSet<_>>();
+        // Sorted, so that whether a word falls in an object is a binary search; a collection asks it
+        // for every object on the heap.
+        let mut words = core.stack_words()?;
+        words.sort_unstable();
+        words.dedup();
+        let any_word_in = |start: u32, end: u32| words.get(words.partition_point(|&word| word < start)).is_some_and(|&word| word < end);
+        // the element size of each array class, worked out once per collection
+        let mut element_sizes = BTreeMap::new();
         for object in objects {
             let identity = object.identity() as u32;
+            if any_word_in(identity, identity + size_of::<RawJavaClassInstance>() as u32) {
+                roots.push(object.identity());
+                continue;
+            }
             let raw: RawJavaClassInstance = read_generic(&core, identity)?;
             let field_size = if let Some(array) = object.as_array_instance() {
-                JavaArrayClassDefinition::from_raw(raw.ptr_class, &core).element_size()? * array.length() + 4
+                let element_size = match element_sizes.get(&raw.ptr_class) {
+                    Some(&size) => size,
+                    None => {
+                        let size = JavaArrayClassDefinition::from_raw(raw.ptr_class, &core).element_size()?;
+                        element_sizes.insert(raw.ptr_class, size);
+                        size
+                    }
+                };
+                element_size * array.length() + 4
             } else {
                 JavaClassDefinition::from_raw(raw.ptr_class, &core).field_size()?
             };
-            if words
-                .range(identity..identity + size_of::<RawJavaClassInstance>() as u32)
-                .next()
-                .is_some()
-                || words.range(raw.ptr_fields..raw.ptr_fields + field_size as u32 + 4).next().is_some()
-            {
+            if any_word_in(raw.ptr_fields, raw.ptr_fields + field_size as u32 + 4) {
                 roots.push(object.identity());
             }
         }

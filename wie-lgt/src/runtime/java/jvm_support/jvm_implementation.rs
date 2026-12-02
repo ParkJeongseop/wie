@@ -1,10 +1,4 @@
-use alloc::{
-    boxed::Box,
-    collections::{BTreeMap, BTreeSet},
-    string::ToString,
-    sync::Arc,
-    vec::Vec,
-};
+use alloc::{boxed::Box, collections::BTreeMap, string::ToString, sync::Arc, vec::Vec};
 use core::{ops::Deref, ops::DerefMut, pin::Pin};
 
 use jvm::{ClassDefinition, ClassInstance, ExternalRoots, Jvm, Result as JvmResult};
@@ -80,7 +74,7 @@ impl ExternalRoots for LgtJvmImplementation {
         const CHUNK: usize = 64 * 1024;
 
         // The live registers and the frames above each saved stack pointer; the whole stacks follow.
-        let mut words = self.core.stack_words().unwrap_or_default().into_iter().collect::<BTreeSet<_>>();
+        let mut words = self.core.stack_words().unwrap_or_default();
         let mut chunk = alloc::vec![0u8; CHUNK];
         for (base, end) in self.core.thread_stacks() {
             let mut address = base & !3;
@@ -94,10 +88,13 @@ impl ExternalRoots for LgtJvmImplementation {
             }
         }
 
+        // Sorted, so that whether an object's address is on a stack is a binary search
+        words.sort_unstable();
+        words.dedup();
         Ok(objects
             .iter()
             .map(|object| object.identity())
-            .filter(|identity| words.contains(&(*identity as u32)))
+            .filter(|identity| words.binary_search(&(*identity as u32)).is_ok())
             .collect())
     }
 }
