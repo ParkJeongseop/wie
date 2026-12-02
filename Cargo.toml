@@ -173,8 +173,8 @@ futures-test = { workspace = true }
 # unmerged delta (handset runtime extensions, deterministic GC order, time
 # slices), applied as a patch.
 [patch.crates-io]
-jvm = { git = "https://github.com/ParkJeongseop/RustJava.git", rev = "aa9b222" }
-jvm-bytecode = { git = "https://github.com/ParkJeongseop/RustJava.git", rev = "aa9b222" }
-jvm-class-proto = { git = "https://github.com/ParkJeongseop/RustJava.git", rev = "aa9b222" }
-jvm-types = { git = "https://github.com/ParkJeongseop/RustJava.git", rev = "aa9b222" }
-rustjava-runtime = { git = "https://github.com/ParkJeongseop/RustJava.git", rev = "aa9b222" }
+jvm = { git = "https://github.com/ParkJeongseop/RustJava.git", rev = "a00ca59" }
+jvm-bytecode = { git = "https://github.com/ParkJeongseop/RustJava.git", rev = "a00ca59" }
+jvm-class-proto = { git = "https://github.com/ParkJeongseop/RustJava.git", rev = "a00ca59" }
+jvm-types = { git = "https://github.com/ParkJeongseop/RustJava.git", rev = "a00ca59" }
+rustjava-runtime = { git = "https://github.com/ParkJeongseop/RustJava.git", rev = "a00ca59" }

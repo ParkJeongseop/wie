@@ -319,6 +319,11 @@ impl JavaClassDefinition {
 
 #[async_trait::async_trait]
 impl ClassDefinition for JavaClassDefinition {
+    // the class record's address: every handle to a class reads the same record
+    fn class_id(&self) -> usize {
+        self.ptr_raw as usize
+    }
+
     fn name(&self) -> Cow<'_, str> {
         self.name().unwrap().into()
     }
