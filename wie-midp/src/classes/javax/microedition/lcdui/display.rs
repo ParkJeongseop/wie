@@ -936,48 +936,53 @@ impl Display {
     ) -> JvmResult<()> {
         tracing::debug!("javax.microedition.lcdui.Display::repaint({this:?}, {x}, {y}, {width}, {height})");
 
-        let displayable: ClassInstanceRef<Displayable> = jvm
-            .get_field(
-                &this,
-                "javax/microedition/lcdui/Display",
-                "currentDisplayable",
-                "Ljavax/microedition/lcdui/Displayable;",
-            )
-            .await?;
         let screen_width: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "width", "I").await?;
         let screen_height: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "height", "I").await?;
-        // A full repaint does not look at the content area, so it skips laying out the chrome: titles
-        // call `repaint()` many times a frame, and the layout asks the displayable for its commands,
-        // ticker and title each time.
-        let (mut left, mut top, mut right, mut bottom) = if width == -1 && height == -1 {
+        // Titles call `repaint()` many times a frame. A full repaint covers whatever is pending
+        // already and does not look at the content area, so it reads neither: the layout of the
+        // chrome asks the displayable for its commands, ticker and title.
+        let (left, top, right, bottom) = if width == -1 && height == -1 {
             (0, 0, screen_width, screen_height)
         } else {
+            let displayable: ClassInstanceRef<Displayable> = jvm
+                .get_field(
+                    &this,
+                    "javax/microedition/lcdui/Display",
+                    "currentDisplayable",
+                    "Ljavax/microedition/lcdui/Displayable;",
+                )
+                .await?;
             let (viewport_width, viewport_height) = if displayable.is_null() {
                 (screen_width, screen_height)
             } else {
                 let layout = Self::chrome_layout(jvm, context, &displayable, screen_width, screen_height).await?;
                 (layout.content_width, layout.content_height)
             };
-            (
+            let (mut left, mut top, mut right, mut bottom) = (
                 x.max(0),
                 y.max(0),
                 x.saturating_add(width).min(viewport_width),
                 y.saturating_add(height).min(viewport_height),
-            )
+            );
+            if right <= left || bottom <= top {
+                return Ok(());
+            }
+            // The requests until the next paint add up to the rectangle around them, which that
+            // paint is clipped to: titles tell their own partial repaints from the others by the
+            // clip they get.
+            if jvm
+                .get_field::<bool>(&this, "javax/microedition/lcdui/Display", "repaintPending", "Z")
+                .await?
+            {
+                left = left.min(jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintLeft", "I").await?);
+                top = top.min(jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintTop", "I").await?);
+                right = right.max(jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintRight", "I").await?);
+                bottom = bottom.max(jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintBottom", "I").await?);
+            }
+            (left, top, right, bottom)
         };
         if right <= left || bottom <= top {
             return Ok(());
-        }
-        // The requests until the next paint add up to the rectangle around them, which that paint is
-        // clipped to: titles tell their own partial repaints from the others by the clip they get.
-        if jvm
-            .get_field::<bool>(&this, "javax/microedition/lcdui/Display", "repaintPending", "Z")
-            .await?
-        {
-            left = left.min(jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintLeft", "I").await?);
-            top = top.min(jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintTop", "I").await?);
-            right = right.max(jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintRight", "I").await?);
-            bottom = bottom.max(jvm.get_field(&this, "javax/microedition/lcdui/Display", "repaintBottom", "I").await?);
         }
         for (field, value) in [
             ("repaintLeft", left),
