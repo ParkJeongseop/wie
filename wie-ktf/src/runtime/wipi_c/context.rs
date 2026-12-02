@@ -50,6 +50,19 @@ impl WIPICContext for KtfWIPICContext {
         Ok(WIPICIndirectPtr(ptr))
     }
 
+    /// The handle's base word points `margin` bytes into the block, so the data starts that far in
+    /// and the block runs `margin` bytes past its end. `free` does not take such a handle (its base
+    /// is not the one `alloc` writes), which suits the screen it is for: that is never freed.
+    fn alloc_with_margin(&mut self, size: WIPICWord, margin: WIPICWord) -> Result<WIPICIndirectPtr> {
+        let total = size + margin * 2;
+        let ptr = Allocator::alloc(&mut self.core, total + 12)?;
+        write_generic(&mut self.core, ptr, ptr + 4 + margin)?;
+        write_generic(&mut self.core, ptr + 4, size)?;
+        self.core.write_bytes(ptr + 12, &vec![0; total as usize])?;
+
+        Ok(WIPICIndirectPtr(ptr))
+    }
+
     /// Frees a handle `alloc` gave out, and nothing else. Titles free a handle twice (컴투스_맞고_2006
     /// frees a sound buffer once it hands it to a clip and again with the clip's record, by then
     /// reused): a handle the handset no longer knows is ignored, where freeing it here gave away

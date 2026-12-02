@@ -244,6 +244,9 @@ pub async fn fill_polygon(
     Ok(())
 }
 
+/// Rows of room kept above and below the screen's pixels
+const SCREEN_MARGIN_ROWS: WIPICWord = 2;
+
 pub async fn get_screen_framebuffer(context: &mut dyn WIPICContext, a0: WIPICWord) -> Result<WIPICIndirectPtr> {
     tracing::debug!("MC_grpGetScreenFrameBuffer({a0:#x})");
 
@@ -258,7 +261,9 @@ pub async fn get_screen_framebuffer(context: &mut dyn WIPICContext, a0: WIPICWor
         (screen.width(), screen.height())
     };
 
-    let framebuffer = FrameBuffer::new(context, width, height, FRAMEBUFFER_DEPTH)?;
+    // Titles draw a row past the screen: 던파격투가편 darkens its dialog box from row -1, which on
+    // the handset lands in other display memory and here wrote over the heap block before it.
+    let framebuffer = FrameBuffer::with_margin(context, width, height, FRAMEBUFFER_DEPTH, SCREEN_MARGIN_ROWS)?;
 
     let memory = context.alloc(size_of::<WIPICFramebuffer>() as WIPICWord)?;
     write_generic(context, context.data_ptr(memory)?, framebuffer.0)?;

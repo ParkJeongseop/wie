@@ -15,6 +15,12 @@ use crate::{
 pub trait WIPICContext: ByteRead + ByteWrite + Send + Sync {
     fn alloc_raw(&mut self, size: WIPICWord) -> Result<WIPICWord>;
     fn alloc(&mut self, size: WIPICWord) -> Result<WIPICIndirectPtr>;
+    /// A handle like `alloc`'s whose data has `margin` bytes of room before and after it, for
+    /// memory titles reach past: the screen, whose row above and below the handset keeps in other
+    /// display memory. The default gives none.
+    fn alloc_with_margin(&mut self, size: WIPICWord, _margin: WIPICWord) -> Result<WIPICIndirectPtr> {
+        self.alloc(size)
+    }
     fn free(&mut self, memory: WIPICIndirectPtr) -> Result<()>;
     fn free_raw(&mut self, address: WIPICWord, size: WIPICWord) -> Result<()>;
     fn data_ptr(&self, memory: WIPICIndirectPtr) -> Result<WIPICWord>;

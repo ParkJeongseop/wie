@@ -57,6 +57,23 @@ impl FrameBuffer {
         }))
     }
 
+    /// A surface with `margin_rows` rows of room above and below it (see `alloc_with_margin`)
+    pub fn with_margin(context: &mut dyn WIPICContext, width: WIPICWord, height: WIPICWord, bpp: WIPICWord, margin_rows: WIPICWord) -> Result<Self> {
+        let bytes_per_pixel = bpp / 8;
+
+        let (size, bpl) = buffer_size(width, height, bytes_per_pixel)?;
+        let buf = context.alloc_with_margin(size, bpl * margin_rows)?;
+        context.write_bytes(context.data_ptr(buf)?, &vec![0; size as usize])?;
+
+        Ok(Self(WIPICFramebuffer {
+            width,
+            height,
+            bpl,
+            bpp: bytes_per_pixel * 8,
+            buf,
+        }))
+    }
+
     pub fn from_image(context: &mut dyn WIPICContext, image: &dyn Image) -> Result<Self> {
         let (size, bpl) = buffer_size(image.width(), image.height(), image.bytes_per_pixel())?;
         let buf = context.alloc(size)?;
