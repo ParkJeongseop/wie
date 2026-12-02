@@ -946,15 +946,18 @@ impl Display {
             .await?;
         let screen_width: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "width", "I").await?;
         let screen_height: i32 = jvm.get_field(&this, "javax/microedition/lcdui/Display", "height", "I").await?;
-        let (viewport_width, viewport_height) = if displayable.is_null() {
-            (screen_width, screen_height)
-        } else {
-            let layout = Self::chrome_layout(jvm, context, &displayable, screen_width, screen_height).await?;
-            (layout.content_width, layout.content_height)
-        };
+        // A full repaint does not look at the content area, so it skips laying out the chrome: titles
+        // call `repaint()` many times a frame, and the layout asks the displayable for its commands,
+        // ticker and title each time.
         let (mut left, mut top, mut right, mut bottom) = if width == -1 && height == -1 {
             (0, 0, screen_width, screen_height)
         } else {
+            let (viewport_width, viewport_height) = if displayable.is_null() {
+                (screen_width, screen_height)
+            } else {
+                let layout = Self::chrome_layout(jvm, context, &displayable, screen_width, screen_height).await?;
+                (layout.content_width, layout.content_height)
+            };
             (
                 x.max(0),
                 y.max(0),
