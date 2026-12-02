@@ -100,12 +100,20 @@ impl JavaClassInstance {
                 ptr_class: class.ptr_raw,
             },
         )?;
-        // AOT code locates the class at the class base plus this header shifted right by 5.
-        write_generic(core, ptr_fields, class.ptr_raw.wrapping_sub(support.ptr_class_base) << 5)?;
+        let instance = Self::from_raw(ptr_raw, core);
+        instance.write_header(core, support.ptr_class_base)?;
 
         tracing::trace!("Instantiate {} at {ptr_raw:#x}", class.name()?);
 
-        Ok(Self::from_raw(ptr_raw, core))
+        Ok(instance)
+    }
+
+    /// Writes the header the native code finds the class with: the class base plus this header
+    /// shifted right by 5.
+    pub fn write_header(&self, core: &mut ArmCore, ptr_class_base: u32) -> Result<()> {
+        let raw = self.read_raw()?;
+
+        write_generic(core, raw.ptr_fields, raw.ptr_class.wrapping_sub(ptr_class_base) << 5)
     }
 
     fn read_raw(&self) -> Result<RawJavaClassInstance> {

@@ -146,6 +146,11 @@ pub async fn load_module(core: &mut ArmCore, jvm: &Jvm, segment: u32, image_end:
     // above the base. The segment is below every class the module or the platform defines.
     let mut support: KtfJvmSupportContext = read_generic(core, SUPPORT_CONTEXT_BASE)?;
     support.ptr_class_base = segment;
+    // The objects made before the module, the Class objects of the platform classes and the
+    // thread among them, still hold their class from the base they were made with.
+    for object in jvm.heap_objects() {
+        JavaClassInstance::from_raw(KtfJvmSupport::class_instance_raw(&object), core).write_header(core, segment)?;
+    }
     support.ptr_module_thread_cell = segment + THREAD_CELL;
     write_generic(core, SUPPORT_CONTEXT_BASE, support)?;
     write_generic(core, segment + THREAD_CELL, support.ptr_current_jvm_thread_context)?;
