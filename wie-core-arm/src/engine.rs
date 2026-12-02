@@ -36,6 +36,8 @@ pub trait ArmEngine: Send + AsAny {
     fn mem_read(&mut self, address: u32, size: usize, result: &mut [u8]) -> Result<usize>;
     fn is_mapped(&self, address: u32, size: usize) -> bool;
     fn record_image(&mut self, address: u32, size: usize);
+    /// Code the host writes (the SVC stubs), which the engine runs its own way and never compiles
+    fn record_host_code(&mut self, address: u32, size: usize);
     fn begin_preparation(&mut self) -> Result<Option<PreparationFuture>>;
     fn is_preparing(&self) -> bool;
     fn finish_preparation(&mut self, result: Result<CompiledArtifact>);

@@ -99,6 +99,7 @@ impl ArmCore {
         };
 
         engine.mem_map(FUNCTIONS_BASE, FUNCTIONS_SIZE, MemoryPermission::ReadExecute);
+        engine.record_host_code(FUNCTIONS_BASE, FUNCTIONS_SIZE);
         engine.mem_map(GLOBAL_DATA_BASE, 0x4000, MemoryPermission::ReadWriteExecute);
 
         let profile = profile.map(|callback| ProfileState {

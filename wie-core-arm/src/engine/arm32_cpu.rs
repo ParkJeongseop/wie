@@ -305,6 +305,12 @@ impl ArmEngine for Arm32CpuEngine {
         }
     }
 
+    fn record_host_code(&mut self, address: u32, size: usize) {
+        if let Some(aot) = &mut self.aot {
+            aot.record_host_code(address, size);
+        }
+    }
+
     fn begin_preparation(&mut self) -> Result<Option<PreparationFuture>> {
         if let Some(aot) = &mut self.aot {
             return aot.begin(&self.mem);
@@ -969,6 +975,33 @@ mod tests {
         assert!(matches!(execution.as_mut().poll(&mut context), Poll::Ready(Ok(1))));
         assert!(!controller.is_preparing());
         assert!(controller.inner.lock().engine.begin_preparation().unwrap().is_none());
+    }
+
+    #[test]
+    fn code_written_outside_the_images_is_compiled_once_it_runs() {
+        let calls = Arc::new(Mutex::new((0, false)));
+        let mut engine = Arm32CpuEngine::with_backend(Some(Box::new(TestExecutor {
+            calls: calls.clone(),
+            completed: None,
+        })));
+        engine.mem_map(0x1000, 4, MemoryPermission::ReadWriteExecute);
+        engine.mem_map(0x40000, 4, MemoryPermission::ReadWriteExecute);
+        engine.record_image(0x1000, 4);
+        let preparation = engine.begin_preparation().unwrap().unwrap();
+        engine.finish_preparation(futures::executor::block_on(preparation));
+        // a title unpacks code into memory it allocated after loading
+        engine.mem_write(0x40000, &[0x01, 0x30, 0x70, 0x47]).unwrap(); // add r0, #1; bx lr
+
+        for (run, compiled) in [(0, false), (1, true)] {
+            engine.reg_write(ArmRegister::R0, run);
+            engine.reg_write(ArmRegister::Cpsr, 0x3f);
+            engine.reg_write(ArmRegister::PC, 0x40001);
+            engine.reg_write(ArmRegister::LR, 0x2000);
+            engine.run(0x2000, 10).unwrap();
+            assert_eq!(engine.reg_read(ArmRegister::R0), run + 1);
+            // the first run interprets it and asks for the page; the next one enters the translation
+            assert_eq!(calls.lock().0 > 0, compiled);
+        }
     }
 
     #[test]

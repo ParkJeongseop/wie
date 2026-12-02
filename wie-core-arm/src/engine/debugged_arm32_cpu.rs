@@ -551,6 +551,10 @@ impl ArmEngine for DebuggedArm32CpuEngine {
         self.debug.cpu.lock().record_image(address, size);
     }
 
+    fn record_host_code(&mut self, address: u32, size: usize) {
+        self.debug.cpu.lock().record_host_code(address, size);
+    }
+
     fn begin_preparation(&mut self) -> WieResult<Option<PreparationFuture>> {
         self.debug.cpu.lock().begin_preparation()
     }

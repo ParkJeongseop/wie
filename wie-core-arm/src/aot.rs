@@ -1,7 +1,12 @@
 mod analysis;
 mod decoder;
 
-use alloc::{boxed::Box, collections::BTreeMap, sync::Arc, vec::Vec};
+use alloc::{
+    boxed::Box,
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    vec::Vec,
+};
 use core::{
     ops::Range,
     task::{Context, Poll, Waker},
@@ -23,6 +28,16 @@ const MAX_REGION_BLOCKS: usize = 512;
 
 struct Recompilation {
     manifest: ManifestRegion,
+    future: PreparationFuture,
+    invalidated: bool,
+}
+
+/// Size of the pages that code found running outside the loaded images is compiled in
+const LAZY_PAGE: u64 = 0x4000;
+
+/// A page of code that started running outside the loaded images, being compiled
+struct LazyCompilation {
+    page: u64,
     future: PreparationFuture,
     invalidated: bool,
 }
@@ -71,6 +86,12 @@ pub(crate) struct Aot {
     regions: Vec<CompiledRegion>,
     invalidated: Invalidated,
     recompilations: Vec<Recompilation>,
+    /// What was compiled when the images were loaded, and the host's code, which is never compiled
+    loaded: Vec<Range<u64>>,
+    host_code: Vec<Range<u64>>,
+    /// Pages outside them that have been compiled, or tried, since code ran in them
+    lazy_pages: BTreeSet<u64>,
+    lazy: Vec<LazyCompilation>,
 }
 
 impl Aot {
@@ -83,6 +104,10 @@ impl Aot {
             regions: Vec::new(),
             invalidated: Invalidated::default(),
             recompilations: Vec::new(),
+            loaded: Vec::new(),
+            host_code: Vec::new(),
+            lazy_pages: BTreeSet::new(),
+            lazy: Vec::new(),
         }
     }
 
@@ -92,10 +117,15 @@ impl Aot {
         }
     }
 
+    pub fn record_host_code(&mut self, address: u32, size: usize) {
+        self.host_code.push(u64::from(address)..u64::from(address) + size as u64);
+    }
+
     pub fn begin(&mut self, memory: &EmulatedMemory) -> Result<Option<PreparationFuture>> {
         if self.state != PreparationState::Loading {
             return Ok(None);
         }
+        self.loaded = self.ranges.clone();
         let request = compile_request(memory, core::mem::take(&mut self.ranges), None)?;
         if request.images.is_empty() {
             self.state = PreparationState::Ready;
@@ -152,11 +182,18 @@ impl Aot {
         for pending in &mut self.recompilations {
             pending.invalidated |= overlaps(&pending.manifest);
         }
+        // Code written over a page that was compiled, or found to hold none, is looked at again
+        // when it runs.
+        for pending in &mut self.lazy {
+            pending.invalidated |= pending.page < range.end && range.start < pending.page + LAZY_PAGE;
+        }
+        let first = range.start & !(LAZY_PAGE - 1);
+        self.lazy_pages.retain(|&page| page < first || page >= range.end);
     }
 
     pub fn recompile(&mut self, key: &RegionKey, memory: &EmulatedMemory) {
         let Some(manifest) = self.invalidated.take(key) else {
-            return;
+            return self.compile_lazily(key, memory);
         };
         let request = match compile_request(memory, manifest.code_ranges.clone(), Some(manifest.entry.thumb)) {
             Ok(request) => request,
@@ -172,8 +209,54 @@ impl Aot {
         });
     }
 
+    /// Code a title puts in memory after loading (unpacked into its bss, say) ran on the
+    /// interpreter for good: only the loaded images were compiled. The page it runs in is compiled
+    /// the first time it runs there, away from the loaded images, whose code is compiled already.
+    fn compile_lazily(&mut self, key: &RegionKey, memory: &EmulatedMemory) {
+        if self.state != PreparationState::Ready {
+            return;
+        }
+        let page = u64::from(key.pc) & !(LAZY_PAGE - 1);
+        let overlaps = |range: &Range<u64>| range.start < page + LAZY_PAGE && page < range.end;
+        if self.loaded.iter().chain(&self.host_code).any(overlaps) || !self.lazy_pages.insert(page) {
+            return;
+        }
+        let request = match compile_request(memory, alloc::vec![page..page + LAZY_PAGE], None) {
+            Ok(request) => request,
+            Err(error) => {
+                tracing::debug!(%error, page, "ARM AOT could not read code that runs outside the images");
+                return;
+            }
+        };
+        tracing::debug!(page, pc = key.pc, "ARM AOT compiles code that runs outside the images");
+        self.lazy.push(LazyCompilation {
+            page,
+            future: self.executor.prepare(request),
+            invalidated: false,
+        });
+    }
+
     pub fn poll_recompilations(&mut self) {
         let mut index = 0;
+        while index < self.lazy.len() {
+            let Poll::Ready(result) = self.lazy[index].future.as_mut().poll(&mut Context::from_waker(Waker::noop())) else {
+                index += 1;
+                continue;
+            };
+            let pending = self.lazy.swap_remove(index);
+            match result {
+                Ok(artifact) if pending.invalidated => {
+                    for region in artifact.regions {
+                        self.executor.release(region.handle);
+                    }
+                    self.lazy_pages.remove(&pending.page);
+                }
+                Ok(artifact) => self.install(artifact),
+                Err(error) => tracing::warn!(%error, "ARM AOT compilation of code outside the images failed; using interpreter"),
+            }
+        }
+
+        index = 0;
         while index < self.recompilations.len() {
             let Poll::Ready(result) = self.recompilations[index].future.as_mut().poll(&mut Context::from_waker(Waker::noop())) else {
                 index += 1;
