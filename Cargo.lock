@@ -7857,6 +7857,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "wie-brew"
+version = "0.2.35"
+dependencies = [
+ "async-trait",
+ "bytemuck",
+ "encoding_rs",
+ "spin",
+ "tracing",
+ "wie-backend",
+ "wie-core-arm",
+ "wie-util",
+]
+
+[[package]]
 name = "wie-core-arm"
 version = "0.2.35"
 dependencies = [

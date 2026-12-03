@@ -19,6 +19,7 @@ members = [
     "wie-lgt",
     "wie-skt",
     "wie-gvm",
+    "wie-brew",
     "wie-web",
 ]
 
@@ -107,6 +108,7 @@ wie-midp = { version = "0.2.35", path = "wie-midp" }
 wie-midp-vendor = { version = "0.2.35", path = "wie-midp-vendor" }
 wie-skt = { version = "0.2.35", path = "wie-skt" }
 wie-gvm = { version = "0.2.35", path = "wie-gvm" }
+wie-brew = { version = "0.2.35", path = "wie-brew" }
 wie-util = { version = "0.2.35", path = "wie-util" }
 wie-core-arm = { version = "0.2.35", path = "wie-core-arm" }
 wie-core-arm-aot = { version = "0.2.35", path = "wie-core-arm-aot" }

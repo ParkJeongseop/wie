@@ -1,0 +1,321 @@
+//! The platform a module sees: a table of helper functions and objects it calls through
+//! function tables.
+
+mod bitmap;
+mod display;
+mod file;
+mod helpers;
+mod image;
+mod memory;
+mod names;
+mod shell;
+mod sound;
+mod text;
+
+use alloc::{collections::BTreeMap, format, string::String, sync::Arc, vec::Vec};
+
+use spin::Mutex;
+
+use wie_backend::System;
+use wie_core_arm::{Allocator, ArmCore, ResultWriter, SvcId};
+use wie_util::{Result, WieError, read_generic, write_generic};
+
+use crate::resource::ResourceFile;
+
+pub use self::{
+    display::create as create_display,
+    memory::{alloc, free},
+    shell::run,
+};
+
+const SVC_HELPER: u32 = 1;
+const SVC_INTERFACE: u32 = 2;
+const SVC_CANCEL: u32 = 3;
+
+pub const SUCCESS: u32 = 0;
+pub const EFAILED: u32 = 1;
+pub const ECLASSNOTSUPPORT: u32 = 3;
+pub const EBADPARM: u32 = 14;
+pub const EUNSUPPORTED: u32 = 20;
+
+/// The interfaces the platform implements. A function table entry is the interface and the
+/// method's index in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Interface {
+    Shell = 1,
+    Display,
+    FileMgr,
+    File,
+    Image,
+    Bitmap,
+    Heap,
+    SoundPlayer,
+    Sound,
+    MemAStream,
+    Graphics,
+    License,
+    MenuCtl,
+    TextCtl,
+    Static,
+    NetMgr,
+    Socket,
+    UnzipAStream,
+    Tapi,
+    DbMgr,
+    Database,
+    DbRecord,
+    Sprite,
+    Transform,
+    Font,
+    Dialog,
+}
+
+impl Interface {
+    const ALL: [Interface; 26] = [
+        Self::Shell,
+        Self::Display,
+        Self::FileMgr,
+        Self::File,
+        Self::Image,
+        Self::Bitmap,
+        Self::Heap,
+        Self::SoundPlayer,
+        Self::Sound,
+        Self::MemAStream,
+        Self::Graphics,
+        Self::License,
+        Self::MenuCtl,
+        Self::TextCtl,
+        Self::Static,
+        Self::NetMgr,
+        Self::Socket,
+        Self::UnzipAStream,
+        Self::Tapi,
+        Self::DbMgr,
+        Self::Database,
+        Self::DbRecord,
+        Self::Sprite,
+        Self::Transform,
+        Self::Font,
+        Self::Dialog,
+    ];
+
+    fn from_raw(raw: u32) -> Option<Self> {
+        Self::ALL.into_iter().find(|x| *x as u32 == raw)
+    }
+
+    pub fn methods(self) -> &'static [&'static str] {
+        match self {
+            Self::Shell => names::SHELL,
+            Self::Display => names::DISPLAY,
+            Self::FileMgr => names::FILE_MGR,
+            Self::File => names::FILE,
+            Self::Image => names::IMAGE,
+            Self::Bitmap => names::BITMAP,
+            Self::Heap => names::HEAP,
+            Self::SoundPlayer => names::SOUND_PLAYER,
+            Self::Sound => names::SOUND,
+            Self::MemAStream => names::MEM_ASTREAM,
+            Self::Graphics => names::GRAPHICS,
+            Self::License => names::LICENSE,
+            Self::MenuCtl => names::MENU_CTL,
+            Self::TextCtl => names::TEXT_CTL,
+            Self::Static => names::STATIC,
+            Self::NetMgr => names::NET_MGR,
+            Self::Socket => names::SOCKET,
+            Self::UnzipAStream => names::UNZIP_ASTREAM,
+            Self::Tapi => names::TAPI,
+            Self::DbMgr => names::DB_MGR,
+            Self::Database => names::DATABASE,
+            Self::DbRecord => names::DB_RECORD,
+            Self::Sprite => names::SPRITE,
+            Self::Transform => names::TRANSFORM,
+            Self::Font => names::FONT,
+            Self::Dialog => names::DIALOG,
+        }
+    }
+}
+
+/// A function the module asked to be called later.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Timer {
+    pub due: u64,
+    pub function: u32,
+    pub user: u32,
+}
+
+pub struct State {
+    pub class_id: u32,
+    pub applet: u32,
+    pub shell: u32,
+    pub display: u32,
+    pub screen: u32,
+    pub timers: Vec<Timer>,
+    /// Callback records waiting for the next turn of the event loop.
+    pub resumes: Vec<u32>,
+    /// Events posted for delivery after the current one.
+    pub posted: Vec<[u32; 3]>,
+    pub resources: BTreeMap<String, Option<Arc<ResourceFile>>>,
+    pub files: BTreeMap<String, String>,
+    pub closing: bool,
+    pub started: u64,
+    vtables: BTreeMap<Interface, u32>,
+    pub cancel_stub: u32,
+    pub sound: sound::SoundState,
+    warned: BTreeMap<(u32, u32), ()>,
+}
+
+#[derive(Clone)]
+pub struct Brew {
+    pub system: System,
+    pub state: Arc<Mutex<State>>,
+}
+
+impl Brew {
+    pub fn new(system: &System, class_id: u32, files: BTreeMap<String, String>) -> Self {
+        let started = system.platform().now().raw();
+        Self {
+            system: system.clone(),
+            state: Arc::new(Mutex::new(State {
+                class_id,
+                applet: 0,
+                shell: 0,
+                display: 0,
+                screen: 0,
+                timers: Vec::new(),
+                resumes: Vec::new(),
+                posted: Vec::new(),
+                resources: BTreeMap::new(),
+                files,
+                closing: false,
+                started,
+                vtables: BTreeMap::new(),
+                cancel_stub: 0,
+                sound: sound::SoundState::default(),
+                warned: BTreeMap::new(),
+            })),
+        }
+    }
+
+    pub fn register(&self, core: &mut ArmCore) -> Result<()> {
+        core.register_svc_handler(SVC_HELPER, helpers::handle, self)?;
+        core.register_svc_handler(SVC_INTERFACE, handle_interface, self)?;
+        core.register_svc_handler(SVC_CANCEL, shell::handle_cancel, self)?;
+        let cancel_stub = core.make_svc_stub(SVC_CANCEL, 0u32)?;
+        self.state.lock().cancel_stub = cancel_stub;
+        Ok(())
+    }
+
+    /// The table of helper functions a module finds just before its first instruction.
+    pub fn helper_table(&self, core: &mut ArmCore) -> Result<u32> {
+        // Past the named entries a newer module may look for more; they answer as unknown helpers.
+        let count = names::HELPERS.len() as u32 + 32;
+        let table = Allocator::alloc(core, count * 4)?;
+        for index in 0..count {
+            let stub = core.make_svc_stub(SVC_HELPER, index)?;
+            write_generic(core, table + index * 4, stub)?;
+        }
+        Ok(table)
+    }
+
+    fn vtable(&self, core: &mut ArmCore, interface: Interface) -> Result<u32> {
+        if let Some(table) = self.state.lock().vtables.get(&interface) {
+            return Ok(*table);
+        }
+        let count = interface.methods().len() as u32 + 16;
+        let table = Allocator::alloc(core, count * 4)?;
+        for index in 0..count {
+            let stub = core.make_svc_stub(SVC_INTERFACE, (interface as u32) << 8 | index)?;
+            write_generic(core, table + index * 4, stub)?;
+        }
+        self.state.lock().vtables.insert(interface, table);
+        Ok(table)
+    }
+
+    /// Allocates a zeroed object of `size` bytes whose first word is the interface's function table.
+    pub fn new_object(&self, core: &mut ArmCore, interface: Interface, size: u32) -> Result<u32> {
+        let table = self.vtable(core, interface)?;
+        let object = alloc(core, size.max(8))?;
+        write_generic(core, object, table)?;
+        write_generic(core, object + 4, 1u32)?;
+        Ok(object)
+    }
+
+    /// The interface an object pointer belongs to, if it is one of the platform's objects.
+    pub fn interface_of(&self, core: &ArmCore, object: u32) -> Option<Interface> {
+        if object == 0 {
+            return None;
+        }
+        let table: u32 = read_generic(core, object).ok()?;
+        self.state.lock().vtables.iter().find(|x| *x.1 == table).map(|x| *x.0)
+    }
+
+    pub fn now(&self) -> u64 {
+        self.system.platform().now().raw()
+    }
+
+    /// Reports a call nothing implements, once per call site kind.
+    pub fn stub(&self, group: u32, index: u32, name: &str, core: &ArmCore) {
+        if self.state.lock().warned.insert((group, index), ()).is_none() {
+            let arguments = (0..4)
+                .map(|x| format!("{:#x}", core.read_param(x).unwrap_or(0)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let lr = core.read_pc_lr().map(|x| x.1).unwrap_or(0);
+            tracing::warn!("stub {name}({arguments}) from {lr:#x}");
+        }
+    }
+}
+
+/// The reference count every platform object keeps in its second word.
+pub fn add_ref(core: &mut ArmCore, object: u32) -> Result<u32> {
+    let count: u32 = read_generic(core, object + 4)?;
+    write_generic(core, object + 4, count + 1)?;
+    Ok(count + 1)
+}
+
+/// Drops a reference and says whether it was the last.
+pub fn release(core: &mut ArmCore, object: u32) -> Result<u32> {
+    let count: u32 = read_generic(core, object + 4)?;
+    let count = count.saturating_sub(1);
+    write_generic(core, object + 4, count)?;
+    Ok(count)
+}
+
+async fn handle_interface(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Result<()> {
+    let (_, lr) = core.read_pc_lr()?;
+    let method = id.0 & 0xff;
+    let interface = Interface::from_raw(id.0 >> 8).ok_or_else(|| WieError::FatalError(format!("Unknown interface call {:#x}", id.0)))?;
+
+    let result = match interface {
+        Interface::Shell => shell::call(core, brew, method).await?,
+        Interface::Display => display::call(core, brew, method).await?,
+        Interface::Bitmap => bitmap::call(core, brew, method).await?,
+        Interface::FileMgr => file::call_manager(core, brew, method).await?,
+        Interface::File => file::call_file(core, brew, method).await?,
+        Interface::MemAStream => file::call_memory_stream(core, brew, method).await?,
+        Interface::Image => image::call(core, brew, method).await?,
+        Interface::Heap => memory::call_heap(core, brew, method).await?,
+        Interface::SoundPlayer => sound::call_player(core, brew, method).await?,
+        Interface::Sound => sound::call_sound(core, brew, method).await?,
+        _ => generic(core, brew, interface, method)?,
+    };
+
+    result.write(core, lr)
+}
+
+/// What an interface without an implementation answers: reference counting works and everything
+/// else returns zero.
+pub fn generic(core: &mut ArmCore, brew: &Brew, interface: Interface, method: u32) -> Result<u32> {
+    let object = core.read_param(0)?;
+    match method {
+        0 => add_ref(core, object),
+        1 => release(core, object),
+        _ => {
+            let name = interface.methods().get(method as usize).copied().unwrap_or("?");
+            brew.stub(interface as u32, method, &format!("{interface:?}::{name}"), core);
+            Ok(0)
+        }
+    }
+}
