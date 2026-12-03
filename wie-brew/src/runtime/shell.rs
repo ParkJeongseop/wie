@@ -21,7 +21,7 @@ use super::{
     add_ref, alloc, bitmap, controls, display,
     file::normalize,
     free, image,
-    memory::{read, read_string, write_wide},
+    memory::{read, read_string, read_wide, write_wide},
     names, network, release, sound,
 };
 
@@ -30,6 +30,7 @@ const EVENT_STOP: u32 = 1;
 const EVENT_KEY: u32 = 0x100;
 const EVENT_KEY_PRESS: u32 = 0x101;
 const EVENT_KEY_RELEASE: u32 = 0x102;
+const EVENT_DIALOG_END: u32 = 0x302;
 
 const CLASS_SHELL: u32 = 0x0100_1000;
 const CLASS_DISPLAY: u32 = 0x0100_1001;
@@ -431,8 +432,22 @@ pub async fn call(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Result<u3
             tracing::warn!("stub IShell::{name}({:#x}, {:#x}, {:#x})", a[0], a[1], a[2]);
             Ok(SUCCESS)
         }
-        "MessageBoxText" | "MessageBox" | "Prompt" => {
-            tracing::warn!("stub IShell::{name}({:#x}, {:#x}, {:#x})", a[0], a[1], a[2]);
+        "MessageBoxText" | "MessageBox" => {
+            tracing::debug!("IShell::{name}({:#x}, {:#x}, {:#x})", a[0], a[1], a[2]);
+            let (title, body) = if name == "MessageBoxText" {
+                (read_wide(core, a[0])?, read_wide(core, a[1])?)
+            } else {
+                let file = normalize(&read_string(core, a[0])?);
+                let resources = brew.resources(&file).await;
+                let string = |id: u32| resources.as_ref().and_then(|x| x.string(id as u16)).unwrap_or_default();
+                (string(a[1]), string(a[2]))
+            };
+            controls::message_box(core, brew, &title, &body)?;
+            brew.state.lock().message_box = true;
+            Ok(1)
+        }
+        "Prompt" => {
+            tracing::warn!("stub IShell::Prompt({:#x})", a[0]);
             Ok(0)
         }
         _ => {
@@ -513,7 +528,13 @@ pub async fn run(core: &mut ArmCore, brew: &Brew) -> Result<()> {
         for event in events {
             match event {
                 Event::Keydown(key) | Event::Keyrepeat(key) => {
-                    if let Some(code) = key_code(key) {
+                    if brew.state.lock().message_box {
+                        // Keys go to the message box; select or clear closes it.
+                        if matches!(key, KeyCode::OK | KeyCode::CLEAR | KeyCode::LEFT_SOFT_KEY | KeyCode::RIGHT_SOFT_KEY) {
+                            brew.state.lock().message_box = false;
+                            send_event(core, brew, EVENT_DIALOG_END, 0, 0).await?;
+                        }
+                    } else if let Some(code) = key_code(key) {
                         send_event(core, brew, EVENT_KEY_PRESS, code, 0).await?;
                         send_event(core, brew, EVENT_KEY, code, 0).await?;
                     }

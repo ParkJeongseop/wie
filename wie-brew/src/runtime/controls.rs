@@ -497,3 +497,21 @@ pub fn created(core: &mut ArmCore, object: u32, class: u32) -> Result<()> {
     control.class = class;
     write_generic(core, object, control)
 }
+
+/// Draws a message box over the screen: a framed panel with a title bar and wrapped text.
+pub fn message_box(core: &mut ArmCore, brew: &Brew, title: &[u16], body: &[u16]) -> Result<()> {
+    let display = Display::read(core, brew.state.lock().display)?;
+    let (width, height) = brew.screen_size();
+    let lines = wrap(brew, body, width as i32 - 16);
+    let panel_height = ((lines.len() as i32 + 1) * ROW + 8).min(height as i32 - 8);
+    let panel = Rect::new(4, (height as i32 - panel_height) / 2, width as i32 - 8, panel_height);
+    let painter = Painter { brew, display, clip: panel };
+    painter.fill(core, panel, WHITE)?;
+    painter.fill(core, Rect::new(panel.x, panel.y, panel.width, ROW), pack565(0, 0, 128))?;
+    painter.text(core, FONT_BOLD, title, panel.x + 3, panel.y + 1, WHITE)?;
+    for (index, line) in lines.iter().enumerate() {
+        painter.text(core, FONT_NORMAL, line, panel.x + 4, panel.y + ROW + 4 + index as i32 * ROW, BLACK)?;
+    }
+    display::frame(core, display.destination, panel, panel, BLACK)?;
+    display::present(core, brew)
+}

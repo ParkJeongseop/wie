@@ -190,6 +190,8 @@ pub struct State {
     /// in a ledger file and they stay gone on later runs.
     pub removed: Vec<String>,
     pub closing: bool,
+    /// A message box is up: the next select or clear key dismisses it.
+    pub message_box: bool,
     pub started: u64,
     vtables: BTreeMap<Interface, u32>,
     next_table: u32,
@@ -228,6 +230,7 @@ impl Brew {
                 files,
                 removed: Vec::new(),
                 closing: false,
+                message_box: false,
                 started,
                 vtables: BTreeMap::new(),
                 next_table: TABLES_BASE,
