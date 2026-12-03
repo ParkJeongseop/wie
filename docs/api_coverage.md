@@ -342,7 +342,9 @@ module (`.mod`) with a module information file (`.mif`) and resource files
   spare room after each block and double frees ignored. Modules lean on the
   closeness of blocks: one protection library tells a pointer into the heap by
   its upper bits matching those of a bitmap it holds. Running out answers
-  null, which modules use to measure free memory.
+  null, which modules use to measure free memory. Code in the heap is
+  interpreted, never compiled: modules unpack an engine there and replace it
+  in place without flushing an instruction cache.
 - **Text**: a wide string holds one character to a 16-bit unit, a two-byte
   character as its bytes with the first in the low half. Drawing and
   measuring also accept UTF-16 and the bytes of a multi-byte string read two
