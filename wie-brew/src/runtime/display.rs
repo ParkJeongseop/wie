@@ -17,6 +17,12 @@ use super::{
     release, text,
 };
 
+/// Words of the device record that point at the screen's pixels: where the handset this
+/// platform names itself as (`telephony::HANDSET_MODEL`) kept the pointer, and where two
+/// other 16-bit handsets did.
+const DEVICE_PIXELS: [u32; 3] = [4, 8, 0x1a];
+const DEVICE_SIZE: u32 = 0x80;
+
 const COLOR_TEXT: usize = 1;
 const COLOR_BACKGROUND: usize = 2;
 const COLOR_LINE: usize = 3;
@@ -41,6 +47,9 @@ pub struct Display {
     vtable: u32,
     references: u32,
     pub destination: u32,
+    /// The handset's own display record. Modules that draw straight to the screen reach into
+    /// it at offsets they keep per handset model, see `DEVICE_PIXELS`.
+    device: u32,
     clip: [i16; 4],
     colors: [u32; COLORS],
 }
@@ -77,6 +86,12 @@ pub fn create(core: &mut ArmCore, brew: &Brew) -> Result<u32> {
     let display = brew.new_object(core, Interface::Display, size_of::<Display>() as u32)?;
     let mut record = Display::read(core, display)?;
     record.destination = screen;
+    let device = super::alloc(core, DEVICE_SIZE)?;
+    let pixels = Dib::read(core, screen)?.pixels;
+    for word in DEVICE_PIXELS {
+        write_generic(core, device + word * 4, pixels)?;
+    }
+    record.device = device;
     record.clip = [0, 0, width as i16, height as i16];
     record.colors = [0; COLORS];
     for index in [COLOR_BACKGROUND, 4, 6, 10] {

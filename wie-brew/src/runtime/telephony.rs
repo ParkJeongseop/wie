@@ -52,8 +52,13 @@ pub async fn call_license(core: &mut ArmCore, brew: &mut Brew, method: u32) -> R
     }
 }
 
-/// The carrier's subscriber information object. Its one query fills a record that modules read
-/// two ten-digit numbers from, at the start and at offset 10.
+/// The carrier's handset information object. Its one query fills a record with the handset's
+/// model name (ten bytes) and the subscriber's number (from offset 10), and answers true.
+/// Modules pick per-handset settings by the model, and some refuse one they do not list.
+/// The model named is one with a 16-bit screen, which the display's device record is laid out
+/// for.
+pub const HANDSET_MODEL: &[u8] = b"KTF-X2000\0";
+
 pub async fn call_subscriber(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Result<u32> {
     let object = core.read_param(0)?;
     let a = core.read_param(1)?;
@@ -61,10 +66,9 @@ pub async fn call_subscriber(core: &mut ArmCore, brew: &mut Brew, method: u32) -
         0 => add_ref(core, object),
         1 => release(core, object),
         2 => {
-            tracing::debug!("subscriber information({a:#x})");
-            let number = &DEFAULT_PHONE_NUMBER.as_bytes()[..10];
-            core.write_bytes(a, number)?;
-            write_string(core, a + 10, number)?;
+            tracing::debug!("handset information({a:#x})");
+            core.write_bytes(a, HANDSET_MODEL)?;
+            write_string(core, a + 10, &DEFAULT_PHONE_NUMBER.as_bytes()[..10])?;
             // The answer is a boolean: modules give up on zero.
             Ok(1)
         }
