@@ -24,6 +24,8 @@ const MODE_APPEND: u32 = 8;
 const EFILEEXISTS: u32 = 0x100;
 const EFILENOEXISTS: u32 = 0x101;
 
+const REMOVED_LEDGER: &str = ".removed";
+
 const SEEK_START: u32 = 0;
 const SEEK_END: u32 = 1;
 
@@ -63,7 +65,60 @@ impl Brew {
         self.state.lock().files.get(key).cloned().unwrap_or_else(|| key.to_string())
     }
 
+    /// Reads the ledger of deleted packaged files.
+    pub async fn load_removed(&self) {
+        let mut data = vec![0; 0x4000];
+        if let Some(read) = self.system.filesystem().read(REMOVED_LEDGER, 0, data.len(), &mut data).await {
+            let names = String::from_utf8_lossy(&data[..read])
+                .lines()
+                .filter(|x| !x.is_empty())
+                .map(String::from)
+                .collect();
+            self.state.lock().removed = names;
+        }
+    }
+
+    async fn save_removed(&self) {
+        let ledger = self.state.lock().removed.join("\n");
+        self.system.filesystem().truncate(REMOVED_LEDGER, 0).await;
+        self.system.filesystem().write(REMOVED_LEDGER, 0, ledger.as_bytes()).await;
+    }
+
+    /// Deletes a file. Returns whether it was there.
+    pub async fn remove_file(&self, key: &str) -> bool {
+        if self.file_size(key).await.is_none() {
+            return false;
+        }
+        let path = self.storage_path(key);
+        self.system.filesystem().remove(&path).await;
+        if self.system.filesystem().exists(&path).await {
+            self.state.lock().removed.push(key.to_string());
+            self.save_removed().await;
+        }
+        true
+    }
+
+    /// Makes an empty file, in place of anything deleted or packaged under that name.
+    pub async fn create_file(&self, key: &str) {
+        let path = self.storage_path(key);
+        self.system.filesystem().write(&path, 0, &[]).await;
+        self.system.filesystem().truncate(&path, 0).await;
+        let restored = {
+            let mut state = self.state.lock();
+            state.files.entry(key.to_string()).or_insert_with(|| key.to_string());
+            let before = state.removed.len();
+            state.removed.retain(|x| x != key);
+            before != state.removed.len()
+        };
+        if restored {
+            self.save_removed().await;
+        }
+    }
+
     pub async fn file_size(&self, key: &str) -> Option<usize> {
+        if key == REMOVED_LEDGER || self.state.lock().removed.iter().any(|x| x == key) {
+            return None;
+        }
         let path = self.storage_path(key);
         self.system.filesystem().size(&path).await
     }
@@ -102,8 +157,7 @@ pub async fn call_manager(core: &mut ArmCore, brew: &mut Brew, method: u32) -> R
                     write_generic(core, object + 8, EFILEEXISTS)?;
                     return Ok(0);
                 }
-                brew.system.filesystem().write(&key, 0, &[]).await;
-                brew.state.lock().files.insert(key.clone(), key.clone());
+                brew.create_file(&key).await;
             } else if size.is_none() {
                 write_generic(core, object + 8, EFILENOEXISTS)?;
                 return Ok(0);
@@ -134,10 +188,7 @@ pub async fn call_manager(core: &mut ArmCore, brew: &mut Brew, method: u32) -> R
         4 => {
             let key = normalize(&read_string(core, a)?);
             tracing::debug!("IFileMgr::Remove({key})");
-            let path = brew.storage_path(&key);
-            let removed = brew.system.filesystem().remove(&path).await;
-            brew.state.lock().files.remove(&key);
-            Ok(if removed { SUCCESS } else { EFAILED })
+            Ok(if brew.remove_file(&key).await { SUCCESS } else { EFAILED })
         }
         5 | 6 => {
             tracing::debug!(
@@ -184,6 +235,8 @@ pub async fn call_manager(core: &mut ArmCore, brew: &mut Brew, method: u32) -> R
                 .filter(|x| x.starts_with(&prefix) && !x[prefix.len()..].contains('/'))
                 .cloned()
                 .collect();
+            let removed = brew.state.lock().removed.clone();
+            let names: Vec<String> = names.into_iter().filter(|x| !removed.contains(x)).collect();
             // The listing is kept as one string of names, each ended by a newline.
             let listing = if b & 0xff != 0 { String::new() } else { names.join("\n") };
             let previous: u32 = read_generic(core, object + 12)?;
@@ -219,12 +272,10 @@ pub async fn call_manager(core: &mut ArmCore, brew: &mut Brew, method: u32) -> R
             let Some(data) = brew.read_file(&from).await else {
                 return Ok(EFAILED);
             };
-            brew.system.filesystem().write(&to, 0, &data).await;
-            let path = brew.storage_path(&from);
-            brew.system.filesystem().remove(&path).await;
-            let mut state = brew.state.lock();
-            state.files.remove(&from);
-            state.files.insert(to.clone(), to);
+            brew.create_file(&to).await;
+            let path = brew.storage_path(&to);
+            brew.system.filesystem().write(&path, 0, &data).await;
+            brew.remove_file(&from).await;
             Ok(SUCCESS)
         }
         _ => generic(core, brew, Interface::FileMgr, method),

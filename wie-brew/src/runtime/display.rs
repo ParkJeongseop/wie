@@ -17,9 +17,6 @@ use super::{
     release, text,
 };
 
-pub const SCREEN_WIDTH: u32 = 176;
-pub const SCREEN_HEIGHT: u32 = 220;
-
 const COLOR_TEXT: usize = 1;
 const COLOR_BACKGROUND: usize = 2;
 const COLOR_LINE: usize = 3;
@@ -66,7 +63,9 @@ impl Display {
 
 /// Creates the display and the screen bitmap it draws to.
 pub fn create(core: &mut ArmCore, brew: &Brew) -> Result<u32> {
-    let screen = bitmap::create(core, brew, SCREEN_WIDTH, SCREEN_HEIGHT)?;
+    // The handset's screen is the size the host's is when the module starts.
+    let (width, height) = brew.screen_size();
+    let screen = bitmap::create(core, brew, width, height)?;
     bitmap::fill(
         core,
         screen,
@@ -78,7 +77,7 @@ pub fn create(core: &mut ArmCore, brew: &Brew) -> Result<u32> {
     let display = brew.new_object(core, Interface::Display, size_of::<Display>() as u32)?;
     let mut record = Display::read(core, display)?;
     record.destination = screen;
-    record.clip = [0, 0, SCREEN_WIDTH as i16, SCREEN_HEIGHT as i16];
+    record.clip = [0, 0, width as i16, height as i16];
     record.colors = [0; COLORS];
     for index in [COLOR_BACKGROUND, 4, 6, 10] {
         record.colors[index] = RGB_WHITE;

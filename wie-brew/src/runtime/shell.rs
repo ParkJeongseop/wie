@@ -15,8 +15,7 @@ use crate::resource::{ResourceFile, TYPE_IMAGE};
 
 use super::{
     Brew, ECLASSNOTSUPPORT, EFAILED, Interface, SUCCESS, TIMER_ANIMATE, TIMER_CONNECT, TIMER_HOST, TIMER_IMAGE_READY, TIMER_SOUND_DONE, Timer,
-    add_ref, alloc, bitmap,
-    display::{self, SCREEN_HEIGHT, SCREEN_WIDTH},
+    add_ref, alloc, bitmap, display,
     file::normalize,
     free, image,
     memory::{read, read_string, write_wide},
@@ -152,10 +151,11 @@ async fn create_instance(core: &mut ArmCore, brew: &Brew, class: u32, output: u3
     Ok(SUCCESS)
 }
 
-fn device_info(core: &mut ArmCore, info: u32) -> Result<()> {
+fn device_info(core: &mut ArmCore, brew: &Brew, info: u32) -> Result<()> {
+    let (width, height) = brew.screen_size();
     let size: u16 = read_generic(core, info + 44)?;
     core.write_bytes(info, &[0; 44])?;
-    write_generic(core, info, [SCREEN_WIDTH as u16, SCREEN_HEIGHT as u16, 0, 0, 4, 0xff, 100, 16])?;
+    write_generic(core, info, [width as u16, height as u16, 0, 0, 4, 0xff, 100, 16])?;
     write_generic(core, info + 20, 100u32)?;
     write_generic(core, info + 24, 0x80_0000u32)?;
     // Vibrator, MIDI and compact audio are present.
@@ -235,7 +235,7 @@ pub async fn call(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Result<u3
         }
         "GetDeviceInfo" => {
             tracing::debug!("IShell::GetDeviceInfo({:#x})", a[0]);
-            device_info(core, a[0])?;
+            device_info(core, brew, a[0])?;
             Ok(0)
         }
         "CloseApplet" => {
@@ -465,7 +465,8 @@ pub async fn run(core: &mut ArmCore, brew: &Brew) -> Result<()> {
     };
     let start = alloc(core, 24)?;
     write_generic(core, start, [0u32, class_id, display])?;
-    write_generic(core, start + 12, [0i16, 0, SCREEN_WIDTH as i16, SCREEN_HEIGHT as i16])?;
+    let (width, height) = brew.screen_size();
+    write_generic(core, start + 12, [0i16, 0, width as i16, height as i16])?;
     send_event(core, brew, EVENT_START, 0, start).await?;
     free(core, start)?;
 

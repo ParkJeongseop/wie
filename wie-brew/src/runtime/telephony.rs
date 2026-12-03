@@ -65,7 +65,8 @@ pub async fn call_subscriber(core: &mut ArmCore, brew: &mut Brew, method: u32) -
             let number = &DEFAULT_PHONE_NUMBER.as_bytes()[..10];
             core.write_bytes(a, number)?;
             write_string(core, a + 10, number)?;
-            Ok(SUCCESS)
+            // The answer is a boolean: modules give up on zero.
+            Ok(1)
         }
         _ => generic(core, brew, Interface::Subscriber, method),
     }

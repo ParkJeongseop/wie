@@ -177,6 +177,9 @@ pub struct State {
     pub posted: Vec<[u32; 3]>,
     pub resources: BTreeMap<String, Option<Arc<ResourceFile>>>,
     pub files: BTreeMap<String, String>,
+    /// Packaged files the module deleted. The package still holds them, so the deletion is kept
+    /// in a ledger file and they stay gone on later runs.
+    pub removed: Vec<String>,
     pub closing: bool,
     pub started: u64,
     vtables: BTreeMap<Interface, u32>,
@@ -208,6 +211,7 @@ impl Brew {
                 posted: Vec::new(),
                 resources: BTreeMap::new(),
                 files,
+                removed: Vec::new(),
                 closing: false,
                 started,
                 vtables: BTreeMap::new(),
@@ -282,6 +286,11 @@ impl Brew {
         }
         let table: u32 = read_generic(core, object).ok()?;
         self.state.lock().vtables.iter().find(|x| *x.1 == table).map(|x| *x.0)
+    }
+
+    pub fn screen_size(&self) -> (u32, u32) {
+        let screen = self.system.platform().screen();
+        (screen.width(), screen.height())
     }
 
     /// The running applet.

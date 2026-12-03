@@ -113,6 +113,7 @@ impl BrewEmulator {
 
     async fn load(core: &mut ArmCore, brew: &Brew, module: Vec<u8>, class_id: u32) -> Result<()> {
         brew.register(core)?;
+        brew.load_removed().await;
         let helpers = brew.helper_table(core)?;
 
         let mut image = vec![0u8; 0x1000];
@@ -120,6 +121,10 @@ impl BrewEmulator {
         image[0xffc..].copy_from_slice(&helpers.to_le_bytes());
         image.extend_from_slice(&module);
         core.load(&image, MODULE_BASE - 0x1000, image.len())?;
+        // A handset has its boot ROM at the bottom of memory, so a module that reads through a
+        // null pointer or an unrelocated address gets a value instead of a fault, and writes
+        // there do nothing. Several modules only work because of that.
+        core.map(0, MODULE_BASE - 0x1000)?;
         core.prepare_execution().await?;
 
         let shell = brew.new_object(core, Interface::Shell, 8)?;
