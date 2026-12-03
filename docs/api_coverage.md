@@ -330,12 +330,14 @@ module (`.mod`) with a module information file (`.mif`) and resource files
   count references and answer zero. The carrier's own classes are 0x18000fe
   (the handset's model name and the subscriber's number), 0x18000fc (a socket
   companion) and 0x1001105 (the network manager under another number).
-- **Handset**: the platform names itself `KTF-X2000`, a model with a 16-bit
-  screen. Modules keep tables of models and refuse one they do not list, and
-  those that draw straight to the screen find its pixels through the display
-  object's fourth word, at an offset they keep per model; the display's device
-  record holds the pointer at that model's offset. Calls to the toolchain's
-  debugger (`svc 0xab`) are ignored.
+- **Handset**: the platform names itself `V711`, a model with a 16-bit screen
+  that the modules seen treat as an ordinary handset. Modules keep tables of
+  models: some refuse a model they do not list, and those that draw straight
+  to the screen reach into the display object for its pixels at places they
+  keep per model. The display record carries what each kind looks for: a
+  device record at 0x0c and 0x70 (the screen width, and pointers to the pixels
+  at the offsets handsets used), the width at 0x10 and 0x5c, and the screen
+  bitmap at 0x60. Calls to the toolchain's debugger (`svc 0xab`) are ignored.
 - **Heap**: one six-megabyte stretch handed out lowest address first, with
   spare room after each block and double frees ignored. Modules lean on the
   closeness of blocks: one protection library tells a pointer into the heap by
