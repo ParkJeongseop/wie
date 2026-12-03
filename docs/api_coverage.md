@@ -33,6 +33,7 @@ See also `CONTRIBUTING.md`.
 | `wie_midp` | `javax.microedition.*` | ~60% | Alert/Form/Command, media.control |
 | `wie_mmpp` | LGT `mmpp.*` (LG MMPP) | 8 of 14 classes; everything the 105 ez-java titles link against | TextFieldX Hangul/symbol input, MathFP trigonometry, `mmpp.media.phrase`, Beep, LED |
 | `wie_gvm` | SKT GVM (`.sgs` bytecode) | all 80 core opcodes; the drawing, text, resource, string, formatting, timer, number, saved-word and SMAF services; host requests answered as a handset without a network | text entry, network and download services, SIS/SAF images, MIDI and older sound formats |
+| `wie_brew` | KTF BREW (`.mod` ARM modules) | module loading with extension modules, the helper function table (C library, wide strings, time, heap), shell (object creation, resources, timers, events, preferences), display, bitmaps, image viewers, 2D graphics, files, memory streams, sound players (SMAF), menu, text and static controls | SAF (`image/sis`) pictures, sound formats other than SMAF, dialogs and message boxes, databases, sprites and transforms; the network answers as a handset without data service |
 | carrier ext | KTF `kfc`/`wec` | 0% | entire namespaces unimplemented |
 
 ## WIPI-C (`wie_wipi_c`)
@@ -304,6 +305,57 @@ small stack machine with 16-bit words, interpreted with a library of services.
   network, SMS and download services (answered as unavailable), SIS/SAF
   images (0xe2, 0xe6-0xe8 answer -1), sound formats other than SMAF, and
   pointer input.
+
+## KTF BREW (`wie_brew`)
+
+Qualcomm's BREW as KTF shipped it before WIPI: an application is a native ARM
+module (`.mod`) with a module information file (`.mif`) and resource files
+(`.bar`). `BrewEmulator::loadable_archive` takes an archive with both.
+
+- **Package**: the information file with an applet record names the applet
+  class, title and picture; its module is in the directory named after it, or
+  beside it. Other information files in the archive describe extension
+  modules, loaded when the application asks the shell for a class they export.
+  Resource and information files share one layout: ranges of typed, numbered
+  records (strings 1, images 6, binary 0x5000). A string record starts `FF FE`
+  for UTF-16 or `FE FE` for the handset's multi-byte character set.
+- **Module**: position-independent code, loaded from 0x100000 up. The two
+  words before it hold the helper table's version and address; its entry
+  point returns a module object, whose third method creates the applet. The
+  applet is current as soon as the module writes it to the caller's slot.
+  The first megabyte is readable, as a handset's boot ROM was: modules read
+  through null pointers and unrelocated addresses and expect a value.
+- **Objects**: guest records whose first word is a function table of host
+  stubs; tables live apart from the heap. Interfaces without an implementation
+  count references and answer zero. The carrier's own classes are 0x18000fe
+  (subscriber numbers), 0x18000fc (a socket companion) and 0x1001105 (the
+  network manager under another number).
+- **Heap**: one six-megabyte stretch handed out lowest address first, with
+  spare room after each block and double frees ignored. Modules lean on the
+  closeness of blocks: one protection library tells a pointer into the heap by
+  its upper bits matching those of a bitmap it holds. Running out answers
+  null, which modules use to measure free memory.
+- **Text**: a wide string holds one character to a 16-bit unit, a two-byte
+  character as its bytes with the first in the low half. Drawing and
+  measuring also accept UTF-16 and the bytes of a multi-byte string read two
+  at a time, which modules pass after formatting into a wide buffer with the
+  narrow `sprintf`.
+- **Drawing**: every bitmap is a device-independent bitmap record followed by
+  its pixels in one block, 16 bits a pixel (5-6-5), so modules may read the
+  record and write the pixels; the display holds the screen bitmap. Raster
+  operations include the transparent copy under both its numbers (4 and 7),
+  leaving out magenta unless the bitmap names another colour. Bitmap files
+  whose stated size leaves out row padding are read by their dimensions.
+  The screen is the size the host's is when the module starts.
+- **Files**: paths are relative to the module's directory and compare without
+  case. A packaged file the module deletes stays deleted through a ledger
+  file.
+- **Events**: start, key press, key and key release, timers (functions or
+  callback records), resumed callbacks, posted events and stop.
+- **Not implemented**: SAF pictures (viewers keep their size and draw
+  nothing), sound other than SMAF, dialogs, message boxes and prompts,
+  databases, sprites and transforms, position and alarms. The network answers
+  every connection attempt with "no network".
 
 ## LG MMPP / ez-java (`wie_mmpp`, `wie_j2me`)
 
