@@ -14,13 +14,13 @@ use wie_util::{ByteWrite, Result, read_generic, write_generic};
 use crate::resource::{ResourceFile, TYPE_IMAGE};
 
 use super::{
-    Brew, ECLASSNOTSUPPORT, EFAILED, Interface, SUCCESS, TIMER_ANIMATE, TIMER_HOST, TIMER_IMAGE_READY, TIMER_SOUND_DONE, Timer, add_ref, alloc,
-    bitmap,
+    Brew, ECLASSNOTSUPPORT, EFAILED, Interface, SUCCESS, TIMER_ANIMATE, TIMER_CONNECT, TIMER_HOST, TIMER_IMAGE_READY, TIMER_SOUND_DONE, Timer,
+    add_ref, alloc, bitmap,
     display::{self, SCREEN_HEIGHT, SCREEN_WIDTH},
     file::normalize,
     free, image,
     memory::{read, read_string, write_wide},
-    names, release, sound,
+    names, network, release, sound,
 };
 
 const EVENT_START: u32 = 0;
@@ -85,7 +85,7 @@ fn class_interface(class: u32) -> Option<(Interface, u32)> {
         0x0100_100c => (Interface::MemAStream, 20),
         0x0100_2001 => (Interface::Graphics, 64),
         0x0100_100f => (Interface::License, 8),
-        0x0100_1005 | 0x0100_102e => (Interface::NetMgr, 16),
+        0x0100_1005 | 0x0100_102e | 0x0100_1105 => (Interface::NetMgr, 16),
         0x0100_1007 => (Interface::Tapi, 16),
         0x0100_1008 => (Interface::DbMgr, 16),
         0x0100_1014 => (Interface::UnzipAStream, 24),
@@ -255,8 +255,17 @@ pub async fn call(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Result<u3
             Ok(known as u32)
         }
         "GetHandler" => {
-            tracing::debug!("IShell::GetHandler({:#x}, {:#x})", a[0], a[1]);
-            Ok(0)
+            let kind = String::from_utf8_lossy(&read_string(core, a[1])?).to_ascii_lowercase();
+            tracing::debug!("IShell::GetHandler({:#x}, {kind})", a[0]);
+            let kind = kind.rsplit(['/', '.']).next().unwrap_or_default();
+            Ok(match (a[0], kind) {
+                (HANDLER_VIEWER, "bmp") => 0x0100_4001,
+                (HANDLER_VIEWER, "gif") => 0x0100_4003,
+                (HANDLER_VIEWER, "png") => 0x0100_4004,
+                (HANDLER_VIEWER, "jpeg" | "jpg") => 0x0100_4005,
+                (HANDLER_SOUND, _) => 0x0100_2000,
+                _ => 0,
+            })
         }
         "SetTimer" => {
             tracing::debug!("IShell::SetTimer({}, {:#x}, {:#x})", a[0] as i32, a[1], a[2]);
@@ -437,6 +446,7 @@ async fn fire(core: &mut ArmCore, brew: &Brew, timer: Timer) -> Result<()> {
         }
         TIMER_IMAGE_READY => image::notify(core, timer.user).await,
         TIMER_SOUND_DONE => sound::done(core, brew, timer.user).await,
+        TIMER_CONNECT => network::connect_failed(core, brew, timer.user).await,
         function if function < TIMER_HOST => Ok(()),
         function if function == timer.user => call_callback(core, function).await,
         function => {

@@ -269,7 +269,7 @@ pub async fn handle(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Result<()
     let (_, lr) = core.read_pc_lr()?;
     let name = names::HELPERS.get(id.0 as usize).copied().unwrap_or("?");
     let a = [core.read_param(0)?, core.read_param(1)?, core.read_param(2)?, core.read_param(3)?];
-    tracing::trace!("helper {name}({:#x}, {:#x}, {:#x}, {:#x})", a[0], a[1], a[2], a[3]);
+    tracing::trace!("helper {name}({:#x}, {:#x}, {:#x}, {:#x}) from {lr:#x}", a[0], a[1], a[2], a[3]);
 
     let result: u32 = match name {
         "memmove" | "memset" | "strcpy" | "strcat" | "wstrcpy" | "wstrcat" | "strncpy" if a[0] == 0 => {

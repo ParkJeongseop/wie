@@ -9,6 +9,7 @@ mod helpers;
 mod image;
 mod memory;
 mod names;
+mod network;
 mod shell;
 mod sound;
 mod telephony;
@@ -19,7 +20,7 @@ use alloc::{collections::BTreeMap, format, string::String, sync::Arc, vec::Vec};
 use spin::Mutex;
 
 use wie_backend::System;
-use wie_core_arm::{Allocator, ArmCore, ResultWriter, SvcId};
+use wie_core_arm::{ArmCore, ResultWriter, SvcId};
 use wie_util::{Result, WieError, read_generic, write_generic};
 
 use crate::resource::ResourceFile;
@@ -33,6 +34,10 @@ pub use self::{
 const SVC_HELPER: u32 = 1;
 const SVC_INTERFACE: u32 = 2;
 const SVC_CANCEL: u32 = 3;
+
+/// Where function tables are kept.
+const TABLES_BASE: u32 = 0x3000_0000;
+const TABLES_SIZE: u32 = 0x1_0000;
 
 pub const SUCCESS: u32 = 0;
 pub const EFAILED: u32 = 1;
@@ -147,6 +152,7 @@ pub const TIMER_HOST: u32 = 16;
 pub const TIMER_ANIMATE: u32 = 0;
 pub const TIMER_IMAGE_READY: u32 = 1;
 pub const TIMER_SOUND_DONE: u32 = 2;
+pub const TIMER_CONNECT: u32 = 3;
 
 /// A function the module asked to be called later.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -174,6 +180,7 @@ pub struct State {
     pub closing: bool,
     pub started: u64,
     vtables: BTreeMap<Interface, u32>,
+    next_table: u32,
     pub cancel_stub: u32,
     pub sound: sound::SoundState,
     warned: BTreeMap<(u32, u32), ()>,
@@ -204,6 +211,7 @@ impl Brew {
                 closing: false,
                 started,
                 vtables: BTreeMap::new(),
+                next_table: TABLES_BASE,
                 cancel_stub: 0,
                 sound: sound::SoundState::default(),
                 warned: BTreeMap::new(),
@@ -212,6 +220,8 @@ impl Brew {
     }
 
     pub fn register(&self, core: &mut ArmCore) -> Result<()> {
+        core.map(TABLES_BASE, TABLES_SIZE)?;
+        memory::init(core)?;
         core.register_svc_handler(SVC_HELPER, helpers::handle, self)?;
         core.register_svc_handler(SVC_INTERFACE, handle_interface, self)?;
         core.register_svc_handler(SVC_CANCEL, shell::handle_cancel, self)?;
@@ -220,11 +230,21 @@ impl Brew {
         Ok(())
     }
 
+    /// Reserves a function table of `count` entries. Tables live apart from the heap, as a
+    /// handset's are in its ROM: modules that probe an object for pointers into the heap must not
+    /// find its function table among them.
+    fn table(&self, count: u32) -> u32 {
+        let mut state = self.state.lock();
+        let table = state.next_table;
+        state.next_table += count * 4;
+        table
+    }
+
     /// The table of helper functions a module finds just before its first instruction.
     pub fn helper_table(&self, core: &mut ArmCore) -> Result<u32> {
         // Past the named entries a newer module may look for more; they answer as unknown helpers.
         let count = names::HELPERS.len() as u32 + 32;
-        let table = Allocator::alloc(core, count * 4)?;
+        let table = self.table(count);
         for index in 0..count {
             let stub = core.make_svc_stub(SVC_HELPER, index)?;
             write_generic(core, table + index * 4, stub)?;
@@ -237,7 +257,7 @@ impl Brew {
             return Ok(*table);
         }
         let count = interface.methods().len() as u32 + 16;
-        let table = Allocator::alloc(core, count * 4)?;
+        let table = self.table(count);
         for index in 0..count {
             let stub = core.make_svc_stub(SVC_INTERFACE, (interface as u32) << 8 | index)?;
             write_generic(core, table + index * 4, stub)?;
@@ -321,6 +341,8 @@ async fn handle_interface(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Res
         Interface::Sound => sound::call_sound(core, brew, method).await?,
         Interface::Tapi => telephony::call_tapi(core, brew, method).await?,
         Interface::License => telephony::call_license(core, brew, method).await?,
+        Interface::NetMgr => network::call_manager(core, brew, method).await?,
+        Interface::Socket => network::call_socket(core, brew, method).await?,
         Interface::Subscriber => telephony::call_subscriber(core, brew, method).await?,
         _ => generic(core, brew, interface, method)?,
     };

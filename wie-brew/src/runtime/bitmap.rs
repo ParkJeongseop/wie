@@ -306,10 +306,13 @@ pub fn create(core: &mut ArmCore, brew: &Brew, width: u32, height: u32) -> Resul
 }
 
 pub fn create_with(core: &mut ArmCore, brew: &Brew, width: u32, height: u32, depth: u8, palette_count: u32) -> Result<u32> {
-    let bitmap = brew.new_object(core, Interface::Bitmap, size_of::<Dib>() as u32)?;
-    let vtable: u32 = read_generic(core, bitmap)?;
+    // The pixels follow the record in one block: modules that probe a bitmap's layout look for
+    // a pointer to memory next to the record.
     let pitch = ((width * depth as u32).div_ceil(8) + 3) & !3;
-    let pixels = alloc(core, pitch * height.max(1))?;
+    let header = size_of::<Dib>() as u32;
+    let bitmap = brew.new_object(core, Interface::Bitmap, header + pitch * height.max(1))?;
+    let vtable: u32 = read_generic(core, bitmap)?;
+    let pixels = bitmap + header;
     let palette = if depth <= 8 {
         alloc(core, palette_count.max(1 << depth) * 4)?
     } else {
@@ -367,7 +370,6 @@ pub fn release(core: &mut ArmCore, bitmap: u32) -> Result<u32> {
     dib.references = dib.references.saturating_sub(1);
     write_generic(core, bitmap, dib)?;
     if dib.references == 0 {
-        free(core, dib.pixels)?;
         free(core, dib.palette)?;
         free(core, bitmap)?;
     }

@@ -7,6 +7,7 @@ use wie_util::{ByteWrite, Result, write_generic};
 use super::{Brew, Interface, SUCCESS, add_ref, generic, memory::write_string, release};
 
 /// Status flags: digital service, and registered with the network.
+const PHONE_IDLE: u32 = 1;
 const DIGITAL: u32 = 1 << 1;
 const REGISTERED: u32 = 1 << 6;
 
@@ -18,9 +19,11 @@ pub async fn call_tapi(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Resu
         1 => release(core, object),
         3 => {
             tracing::debug!("ITAPI::GetStatus({a:#x})");
-            core.write_bytes(a, &[0; 24])?;
+            // Sixteen bytes of number, then one word: the phone state in its low byte (idle) and
+            // the flags above it.
+            core.write_bytes(a, &[0; 16])?;
             write_string(core, a, DEFAULT_PHONE_NUMBER.as_bytes())?;
-            write_generic(core, a + 20, DIGITAL | REGISTERED)?;
+            write_generic(core, a + 16, PHONE_IDLE | (DIGITAL | REGISTERED) << 8)?;
             Ok(SUCCESS)
         }
         8 => Ok(0),

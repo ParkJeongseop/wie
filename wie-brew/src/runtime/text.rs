@@ -17,7 +17,8 @@ pub const FONT_LARGE: u32 = 0x8002;
 
 /// The point size and the line's ascent and descent of a font.
 pub fn metrics(font: u32) -> (f32, i32, i32) {
-    if font == FONT_LARGE { (16.0, 14, 2) } else { (12.0, 11, 2) }
+    // The platform font is drawn on a 16-pixel grid at 12 points and a 12-pixel one at 9.
+    if font == FONT_LARGE { (12.0, 14, 2) } else { (9.0, 10, 2) }
 }
 
 /// The text a string of 16-bit units stands for. Modules hand over either real wide characters

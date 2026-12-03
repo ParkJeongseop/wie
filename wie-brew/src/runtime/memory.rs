@@ -2,42 +2,118 @@
 
 use alloc::{vec, vec::Vec};
 
-use wie_core_arm::{Allocator, ArmCore, HEAP_SIZE};
-use wie_util::{ByteRead, ByteWrite, Result, read_generic, write_generic};
+use wie_core_arm::ArmCore;
+use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
 
 use super::{Brew, Interface, add_ref, generic, release};
 
-/// Bytes kept before a block: where the allocation starts and how long the block is.
+/// The module heap: one stretch of memory handed out lowest address first, as a handset's small
+/// heap was. Modules lean on that closeness: some tell a pointer into the heap from other words
+/// by its upper bits matching those of a block they hold.
+///
+/// The heap starts with two words, the lowest block that may be free and the bytes in use. Each
+/// block has an eight-byte header: its size with bit 0 set while in use, and the size of the
+/// block before it.
+pub const HEAP_BASE: u32 = 0x0200_0000;
+pub const HEAP_SIZE: u32 = 0x0200_0000;
+const FIRST_BLOCK: u32 = HEAP_BASE + 8;
 const HEADER: u32 = 8;
+const USED: u32 = 1;
 /// Set in a requested size to leave the block uninitialized.
 const NO_ZERO: u32 = 0x8000_0000;
+
+pub fn init(core: &mut ArmCore) -> Result<()> {
+    core.map(HEAP_BASE, HEAP_SIZE)?;
+    write_generic(core, HEAP_BASE, [FIRST_BLOCK, 0u32])?;
+    write_generic(core, FIRST_BLOCK, [HEAP_BASE + HEAP_SIZE - FIRST_BLOCK, 0u32])
+}
 
 /// Allocates a zeroed block the module can later free.
 pub fn alloc(core: &mut ArmCore, size: u32) -> Result<u32> {
     let size = size & !NO_ZERO;
-    let base = Allocator::alloc(core, size + HEADER + 4)?;
-    let block = (base + HEADER + 3) & !3;
-    write_generic(core, block - 8, base)?;
-    write_generic(core, block - 4, size)?;
-    core.write_bytes(block, &vec![0; size as usize])?;
-    Ok(block)
+    let needed = ((size + 7) & !7) + HEADER;
+    let [hint, used]: [u32; 2] = read_generic(core, HEAP_BASE)?;
+    let end = HEAP_BASE + HEAP_SIZE;
+
+    let mut header = hint;
+    let mut lowest_free = None;
+    while header < end {
+        let [length, previous]: [u32; 2] = read_generic(core, header)?;
+        if length & USED == 0 {
+            if length >= needed {
+                // Split off the rest unless it is too small to be a block.
+                let taken = if length - needed >= HEADER + 8 { needed } else { length };
+                if taken < length {
+                    write_generic(core, header + taken, [length - taken, taken])?;
+                    if header + length < end {
+                        write_generic(core, header + length + 4, length - taken)?;
+                    }
+                }
+                write_generic(core, header, [taken | USED, previous])?;
+                let next_hint = lowest_free.unwrap_or(header + taken).min(end - HEADER);
+                write_generic(core, HEAP_BASE, [next_hint, used + taken])?;
+                core.write_bytes(header + HEADER, &vec![0; (taken - HEADER) as usize])?;
+                return Ok(header + HEADER);
+            }
+            lowest_free.get_or_insert(header);
+        }
+        header += length & !7;
+    }
+
+    Err(WieError::AllocationFailure)
+}
+
+fn live_block(core: &ArmCore, block: u32) -> Option<u32> {
+    if !(FIRST_BLOCK + HEADER..HEAP_BASE + HEAP_SIZE).contains(&block) || block & 7 != 0 {
+        return None;
+    }
+    let length: u32 = read_generic(core, block - HEADER).ok()?;
+    let fits = length & !7 >= HEADER && block - HEADER + (length & !7) <= HEAP_BASE + HEAP_SIZE;
+    (length & USED != 0 && fits).then_some(length & !7)
 }
 
 pub fn block_size(core: &ArmCore, block: u32) -> Result<u32> {
-    read_generic(core, block - 4)
+    Ok(live_block(core, block).map(|x| x - HEADER).unwrap_or(0))
+}
+
+pub fn used_size(core: &ArmCore) -> Result<u32> {
+    read_generic(core, HEAP_BASE + 4)
 }
 
 pub fn free(core: &mut ArmCore, block: u32) -> Result<()> {
     if block == 0 {
         return Ok(());
     }
-    let base: u32 = read_generic(core, block - 8)?;
-    let size: u32 = read_generic(core, block - 4)?;
-    if !Allocator::is_allocated(core, base, size + HEADER + 4).unwrap_or(false) {
+    let Some(mut length) = live_block(core, block) else {
         tracing::warn!("Ignoring free of {block:#x}, not a live block");
         return Ok(());
+    };
+    let end = HEAP_BASE + HEAP_SIZE;
+    let [hint, used]: [u32; 2] = read_generic(core, HEAP_BASE)?;
+    let mut header = block - HEADER;
+    let freed = length;
+    let mut previous: u32 = read_generic(core, header + 4)?;
+
+    // Join with the free blocks on either side.
+    if header + length < end {
+        let next: u32 = read_generic(core, header + length)?;
+        if next & USED == 0 {
+            length += next;
+        }
     }
-    Allocator::free(core, base, size + HEADER + 4)
+    if previous != 0 {
+        let [before, further]: [u32; 2] = read_generic(core, header - previous)?;
+        if before & USED == 0 {
+            header -= previous;
+            length += before;
+            previous = further;
+        }
+    }
+    write_generic(core, header, [length, previous])?;
+    if header + length < end {
+        write_generic(core, header + length + 4, length)?;
+    }
+    write_generic(core, HEAP_BASE, [hint.min(header), used.saturating_sub(freed)])
 }
 
 pub fn realloc(core: &mut ArmCore, block: u32, size: u32) -> Result<u32> {
@@ -142,7 +218,7 @@ pub async fn call_heap(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Resu
         }
         7 => {
             tracing::debug!("IHeap::GetMemStats()");
-            Allocator::used_size(core)
+            used_size(core)
         }
         _ => generic(core, brew, Interface::Heap, method),
     }
