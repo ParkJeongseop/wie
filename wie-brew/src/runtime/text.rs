@@ -2,6 +2,8 @@
 
 use alloc::{string::String, vec::Vec};
 
+use encoding_rs::EUC_KR;
+
 use wie_backend::{
     Font,
     canvas::{ArgbPixel, Canvas, Clip, Color, Image, ImageBufferCanvas, TextAlignment, VecImageBuffer, string_width},
@@ -18,20 +20,41 @@ pub fn metrics(font: u32) -> (f32, i32, i32) {
     if font == FONT_LARGE { (16.0, 14, 2) } else { (12.0, 11, 2) }
 }
 
+/// The text a string of 16-bit units stands for. Modules hand over either real wide characters
+/// or, as handsets with a Korean character set took them, the bytes of an EUC-KR string read two
+/// at a time. The second is assumed when the bytes form such a string with no zero byte inside.
+pub fn decode(units: &[u16]) -> String {
+    let bytes: Vec<u8> = units.iter().flat_map(|x| x.to_le_bytes()).take_while(|&x| x != 0).collect();
+    let whole = bytes.len() + 1 >= units.len() * 2;
+    let mut packed = whole && units.iter().any(|x| x >> 8 != 0);
+    let mut index = 0;
+    while packed && index < bytes.len() {
+        match bytes[index] {
+            0x20..=0x7e | b'\n' | b'\r' | b'\t' => index += 1,
+            0xa1..=0xfe if bytes.get(index + 1).is_some_and(|x| (0xa1..=0xfe).contains(x)) => index += 2,
+            _ => packed = false,
+        }
+    }
+    if packed {
+        EUC_KR.decode(&bytes).0.into_owned()
+    } else {
+        String::from_utf16_lossy(units)
+    }
+}
+
 pub fn width(font: &Font, kind: u32, text: &[u16]) -> i32 {
-    let text = String::from_utf16_lossy(text);
-    string_width(font, &text, metrics(kind).0) as i32
+    string_width(font, &decode(text), metrics(kind).0) as i32
 }
 
 /// How many leading characters of `text` fit in `limit` pixels, and their width.
 pub fn fit(font: &Font, kind: u32, text: &[u16], limit: i32) -> (usize, i32) {
     let mut total = 0;
-    for (index, unit) in text.iter().enumerate() {
-        let advance = width(font, kind, &[*unit]);
-        if total + advance > limit {
-            return (index, total);
+    for count in 1..=text.len() {
+        let longer = width(font, kind, &text[..count]);
+        if longer > limit {
+            return (count - 1, total);
         }
-        total += advance;
+        total = longer;
     }
     (text.len(), total)
 }
@@ -60,7 +83,7 @@ pub fn draw(core: &mut ArmCore, font: &Font, kind: u32, bitmap: u32, clip: Rect,
         width: width as u32,
         height: height as u32,
     };
-    canvas.draw_text(font, &String::from_utf16_lossy(text), 0, 0, size, TextAlignment::Left, ink, whole);
+    canvas.draw_text(font, &decode(text), 0, 0, size, TextAlignment::Left, ink, whole);
     let glyphs = canvas.into_inner();
 
     let mut rows = dib.rows(core, area.y, area.height)?;

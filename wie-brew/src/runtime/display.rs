@@ -134,6 +134,7 @@ fn draw_text(
     if count >= 0 {
         characters.truncate(count as usize);
     }
+    tracing::debug!("text {:04x?}", &characters[..characters.len().min(24)]);
     let platform_font = brew.system.platform().font().clone();
     let (_, ascent, descent) = text::metrics(font);
     let (width, height) = (text::width(&platform_font, font, &characters), ascent + descent);
@@ -199,7 +200,7 @@ fn draw_text(
 
 pub async fn call(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Result<u32> {
     let display = core.read_param(0)?;
-    let a: [u32; 8] = [
+    let mut a: [u32; 8] = [
         core.read_param(1)?,
         core.read_param(2)?,
         core.read_param(3)?,
@@ -259,7 +260,15 @@ pub async fn call(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Result<u3
             draw_text(core, brew, &record, a[0], a[1], a[2] as i32, a[3] as i32, a[4] as i32, a[5], a[6])
         }
         5 => {
-            let rect = Rect::read(core, a[0])?;
+            // No rectangle means the whole destination, and no fill colour the background.
+            let rect = if a[0] == 0 {
+                Dib::read(core, record.destination)?.bounds()
+            } else {
+                Rect::read(core, a[0])?
+            };
+            if a[3] & RECT_FILL != 0 && a[2] == RGB_NONE {
+                a[2] = record.colors[COLOR_BACKGROUND];
+            }
             tracing::debug!("IDisplay::DrawRect({rect:?}, {:#x}, {:#x}, {:#x})", a[1], a[2], a[3]);
             if a[3] & RECT_FILL != 0 && a[2] != RGB_NONE {
                 bitmap::fill(core, record.destination, rect, record.clip(), record.native(a[2]), ROP_COPY)?;

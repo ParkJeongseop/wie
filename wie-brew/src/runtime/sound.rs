@@ -7,12 +7,16 @@ use wie_core_arm::ArmCore;
 use wie_util::{Result, read_generic, write_generic};
 
 use super::{
-    Brew, Interface, add_ref,
+    Brew, Interface, TIMER_SOUND_DONE, Timer, add_ref,
     file::{drain, normalize},
     free, generic,
     memory::{read, read_string},
     release,
 };
+
+/// The callback kind and status that tell a module its sound played to the end.
+const CALLBACK_PLAY: u32 = 1;
+const STATUS_DONE: u32 = 14;
 
 const INPUT_FILE: u32 = 1;
 const INPUT_BUFFER: u32 = 2;
@@ -30,6 +34,9 @@ const SIZE: u32 = 16;
 
 fn stop(brew: &Brew, player: Option<u32>) {
     let mut state = brew.state.lock();
+    state
+        .timers
+        .retain(|x| !(x.function == TIMER_SOUND_DONE && player.is_none_or(|player| player == x.user)));
     if let Some((owner, handle)) = state.sound.playing
         && player.is_none_or(|x| x == owner)
     {
@@ -84,8 +91,16 @@ pub async fn call_player(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Re
                 match audio.load_smaf(&data) {
                     Ok(handle) => {
                         let _ = audio.play(handle, false);
+                        let length = audio.duration(handle).unwrap_or(0);
                         drop(audio);
-                        brew.state.lock().sound.playing = Some((player, handle));
+                        let due = brew.now() + length.max(100);
+                        let mut state = brew.state.lock();
+                        state.sound.playing = Some((player, handle));
+                        state.timers.push(Timer {
+                            due,
+                            function: TIMER_SOUND_DONE,
+                            user: player,
+                        });
                     }
                     Err(error) => tracing::warn!("Unplayable sound: {error:?}"),
                 }
@@ -113,6 +128,9 @@ pub async fn call_player(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Re
             Ok(0)
         }
         17 => {
+            if a == 0 {
+                return Ok(super::EBADPARM);
+            }
             let info: [u32; 3] = read_generic(core, a)?;
             tracing::debug!("ISoundPlayer::SetInfo({:?})", info);
             write_generic(core, player + INPUT, [info[0] & 0xff, info[1], info[2]])?;
@@ -120,6 +138,25 @@ pub async fn call_player(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Re
         }
         _ => generic(core, brew, Interface::SoundPlayer, method),
     }
+}
+
+/// Tells the module that a player's sound ended.
+pub async fn done(core: &mut ArmCore, brew: &Brew, player: u32) -> Result<()> {
+    if brew.interface_of(core, player) != Some(Interface::SoundPlayer) {
+        return Ok(());
+    }
+    {
+        let mut state = brew.state.lock();
+        if state.sound.playing.is_some_and(|x| x.0 == player) {
+            state.sound.playing = None;
+        }
+    }
+    let [function, user]: [u32; 2] = read_generic(core, player + 20)?;
+    if function != 0 {
+        tracing::debug!("sound done {function:#x}({user:#x})");
+        let _: () = core.run_function(function, &[user, CALLBACK_PLAY, STATUS_DONE, 0]).await?;
+    }
+    Ok(())
 }
 
 pub async fn call_sound(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Result<u32> {
@@ -135,6 +172,17 @@ pub async fn call_sound(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Res
         }
         11 => {
             tracing::debug!("ISound::StopVibrate()");
+            Ok(0)
+        }
+        2 | 3 | 5 | 9 | 12 | 13 => {
+            tracing::debug!("ISound::{}({a:#x})", Interface::Sound.methods()[method as usize]);
+            Ok(0)
+        }
+        4 => {
+            tracing::debug!("ISound::Get({a:#x})");
+            if a != 0 {
+                wie_util::ByteWrite::write_bytes(core, a, &[0; 8])?;
+            }
             Ok(0)
         }
         _ => generic(core, brew, Interface::Sound, method),

@@ -139,6 +139,7 @@ impl BrewEmulator {
 
         // The module object's third method creates the applet.
         write_generic(core, output, 0u32)?;
+        brew.state.lock().applet_slot = output;
         let table: u32 = read_generic(core, module)?;
         let create: u32 = read_generic(core, table + 8)?;
         let status: u32 = core.run_function(create, &[module, shell, class_id, output]).await?;
@@ -149,7 +150,6 @@ impl BrewEmulator {
             )));
         }
         tracing::info!("Applet {class_id:#x} at {applet:#x}");
-        brew.state.lock().applet = applet;
 
         run(core, brew).await
     }

@@ -4,12 +4,14 @@
 mod bitmap;
 mod display;
 mod file;
+mod graphics;
 mod helpers;
 mod image;
 mod memory;
 mod names;
 mod shell;
 mod sound;
+mod telephony;
 mod text;
 
 use alloc::{collections::BTreeMap, format, string::String, sync::Arc, vec::Vec};
@@ -69,10 +71,11 @@ pub enum Interface {
     Transform,
     Font,
     Dialog,
+    Subscriber,
 }
 
 impl Interface {
-    const ALL: [Interface; 26] = [
+    const ALL: [Interface; 27] = [
         Self::Shell,
         Self::Display,
         Self::FileMgr,
@@ -99,6 +102,7 @@ impl Interface {
         Self::Transform,
         Self::Font,
         Self::Dialog,
+        Self::Subscriber,
     ];
 
     fn from_raw(raw: u32) -> Option<Self> {
@@ -133,9 +137,16 @@ impl Interface {
             Self::Transform => names::TRANSFORM,
             Self::Font => names::FONT,
             Self::Dialog => names::DIALOG,
+            Self::Subscriber => &["AddRef", "Release", "GetInfo"],
         }
     }
 }
+
+/// Timer functions below this are the platform's own work, not addresses in the module.
+pub const TIMER_HOST: u32 = 16;
+pub const TIMER_ANIMATE: u32 = 0;
+pub const TIMER_IMAGE_READY: u32 = 1;
+pub const TIMER_SOUND_DONE: u32 = 2;
 
 /// A function the module asked to be called later.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -147,7 +158,9 @@ pub struct Timer {
 
 pub struct State {
     pub class_id: u32,
-    pub applet: u32,
+    /// Where the module stores the applet it creates. The applet is current from the moment the
+    /// module writes it there, before creation returns.
+    pub applet_slot: u32,
     pub shell: u32,
     pub display: u32,
     pub screen: u32,
@@ -179,7 +192,7 @@ impl Brew {
             system: system.clone(),
             state: Arc::new(Mutex::new(State {
                 class_id,
-                applet: 0,
+                applet_slot: 0,
                 shell: 0,
                 display: 0,
                 screen: 0,
@@ -251,6 +264,12 @@ impl Brew {
         self.state.lock().vtables.iter().find(|x| *x.1 == table).map(|x| *x.0)
     }
 
+    /// The running applet.
+    pub fn applet(&self, core: &ArmCore) -> u32 {
+        let slot = self.state.lock().applet_slot;
+        if slot == 0 { 0 } else { read_generic(core, slot).unwrap_or(0) }
+    }
+
     pub fn now(&self) -> u64 {
         self.system.platform().now().raw()
     }
@@ -296,9 +315,13 @@ async fn handle_interface(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Res
         Interface::File => file::call_file(core, brew, method).await?,
         Interface::MemAStream => file::call_memory_stream(core, brew, method).await?,
         Interface::Image => image::call(core, brew, method).await?,
+        Interface::Graphics => graphics::call(core, brew, method).await?,
         Interface::Heap => memory::call_heap(core, brew, method).await?,
         Interface::SoundPlayer => sound::call_player(core, brew, method).await?,
         Interface::Sound => sound::call_sound(core, brew, method).await?,
+        Interface::Tapi => telephony::call_tapi(core, brew, method).await?,
+        Interface::License => telephony::call_license(core, brew, method).await?,
+        Interface::Subscriber => telephony::call_subscriber(core, brew, method).await?,
         _ => generic(core, brew, interface, method)?,
     };
 

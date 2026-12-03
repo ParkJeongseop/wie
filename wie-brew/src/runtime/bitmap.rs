@@ -411,6 +411,30 @@ pub fn plot(core: &mut ArmCore, bitmap: u32, clip: Rect, points: &[(i32, i32)], 
     rows.store(core)
 }
 
+/// Paints horizontal runs of pixels, each a row with its first and last column.
+pub fn spans(core: &mut ArmCore, bitmap: u32, clip: Rect, spans: &[(i32, i32, i32)], color: u32, rop: u32) -> Result<()> {
+    let dib = Dib::read(core, bitmap)?;
+    let area = clip.intersect(&dib.bounds());
+    let (left, right) = (area.x, area.x + area.width - 1);
+    let visible =
+        |span: &&(i32, i32, i32)| span.0 >= area.y && span.0 < area.y + area.height && span.1.min(span.2) <= right && span.1.max(span.2) >= left;
+    let Some(top) = spans.iter().filter(visible).map(|x| x.0).min() else {
+        return Ok(());
+    };
+    let bottom = spans.iter().filter(visible).map(|x| x.0).max().unwrap_or(top);
+    let mut rows = dib.rows(core, top, bottom - top + 1)?;
+    for (y, first, last) in spans.iter().filter(visible) {
+        for x in (*first).min(*last).max(left)..=(*first).max(*last).min(right) {
+            if rop == ROP_COPY {
+                rows.set(x, *y, color);
+            } else {
+                rows.combine(x, *y, color, rop);
+            }
+        }
+    }
+    rows.store(core)
+}
+
 /// Copies a rectangle of `source` to (x, y) of `destination`.
 #[allow(clippy::too_many_arguments)]
 pub fn blit(

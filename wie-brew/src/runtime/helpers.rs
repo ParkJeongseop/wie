@@ -272,6 +272,10 @@ pub async fn handle(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Result<()
     tracing::trace!("helper {name}({:#x}, {:#x}, {:#x}, {:#x})", a[0], a[1], a[2], a[3]);
 
     let result: u32 = match name {
+        "memmove" | "memset" | "strcpy" | "strcat" | "wstrcpy" | "wstrcat" | "strncpy" if a[0] == 0 => {
+            tracing::warn!("{name} to a null destination from {lr:#x}");
+            0
+        }
         "memmove" => {
             let data = read(core, a[1], a[2])?;
             core.write_bytes(a[0], &data)?;
@@ -574,7 +578,7 @@ pub async fn handle(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Result<()
             let seconds = days * 86_400 + date[3] as i64 * 3600 + date[4] as i64 * 60 + date[5] as i64;
             (seconds - HANDSET_EPOCH as i64) as u32
         }
-        "GetAppInstance" => brew.state.lock().applet,
+        "GetAppInstance" => brew.applet(core),
         "strncpy" => {
             let mut text = read_string(core, a[1])?;
             text.resize(a[2] as usize, 0);

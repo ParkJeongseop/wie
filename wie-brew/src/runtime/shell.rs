@@ -14,12 +14,13 @@ use wie_util::{ByteWrite, Result, read_generic, write_generic};
 use crate::resource::{ResourceFile, TYPE_IMAGE};
 
 use super::{
-    Brew, ECLASSNOTSUPPORT, EFAILED, Interface, SUCCESS, Timer, add_ref, alloc, bitmap,
+    Brew, ECLASSNOTSUPPORT, EFAILED, Interface, SUCCESS, TIMER_ANIMATE, TIMER_HOST, TIMER_IMAGE_READY, TIMER_SOUND_DONE, Timer, add_ref, alloc,
+    bitmap,
     display::{self, SCREEN_HEIGHT, SCREEN_WIDTH},
     file::normalize,
     free, image,
     memory::{read, read_string, write_wide},
-    names, release,
+    names, release, sound,
 };
 
 const EVENT_START: u32 = 0;
@@ -90,9 +91,10 @@ fn class_interface(class: u32) -> Option<(Interface, u32)> {
         0x0100_1014 => (Interface::UnzipAStream, 24),
         0x0100_1028 => (Interface::Sprite, 32),
         0x0100_1029 => (Interface::Transform, 16),
-        0x0100_3000 | 0x0100_3001 | 0x0100_3002 | 0x0100_3006 => (Interface::MenuCtl, 64),
-        0x0100_3003 => (Interface::TextCtl, 64),
-        0x0100_100a | 0x0100_3009 => (Interface::Static, 64),
+        0x0100_3000..=0x0100_3003 => (Interface::MenuCtl, 64),
+        0x0100_3009 => (Interface::TextCtl, 64),
+        0x0100_100a => (Interface::Static, 64),
+        0x0180_00fe => (Interface::Subscriber, 8),
         _ => return None,
     })
 }
@@ -117,7 +119,7 @@ impl Brew {
 
 /// Calls the applet's event handler.
 pub async fn send_event(core: &mut ArmCore, brew: &Brew, event: u32, word: u32, long: u32) -> Result<u32> {
-    let applet = brew.state.lock().applet;
+    let applet = brew.applet(core);
     if applet == 0 {
         return Ok(0);
     }
@@ -242,6 +244,20 @@ pub async fn call(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Result<u3
             Ok(SUCCESS)
         }
         "ActiveApplet" => Ok(brew.state.lock().class_id),
+        "QueryClass" => {
+            let own = brew.state.lock().class_id;
+            let known = a[0] == own || a[0] == CLASS_SHELL || a[0] == CLASS_DISPLAY || class_interface(a[0]).is_some();
+            tracing::debug!("IShell::QueryClass({:#x}, {:#x}) -> {known}", a[0], a[1]);
+            if a[0] == own && a[1] != 0 {
+                core.write_bytes(a[1], &[0; 20])?;
+                write_generic(core, a[1], own)?;
+            }
+            Ok(known as u32)
+        }
+        "GetHandler" => {
+            tracing::debug!("IShell::GetHandler({:#x}, {:#x})", a[0], a[1]);
+            Ok(0)
+        }
         "SetTimer" => {
             tracing::debug!("IShell::SetTimer({}, {:#x}, {:#x})", a[0] as i32, a[1], a[2]);
             set_timer(core, brew, a[0], a[1], a[2])?;
@@ -252,7 +268,7 @@ pub async fn call(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Result<u3
             brew.state
                 .lock()
                 .timers
-                .retain(|x| x.function <= 1 || !(x.user == a[1] && (a[0] == 0 || x.function == a[0])));
+                .retain(|x| x.function < TIMER_HOST || !(x.user == a[1] && (a[0] == 0 || x.function == a[0])));
             Ok(SUCCESS)
         }
         "GetTimerExpiration" => {
@@ -412,14 +428,16 @@ async fn call_callback(core: &mut ArmCore, callback: u32) -> Result<()> {
 
 async fn fire(core: &mut ArmCore, brew: &Brew, timer: Timer) -> Result<()> {
     match timer.function {
-        0 => {
+        TIMER_ANIMATE => {
             if let Some(delay) = image::animate(core, brew, timer.user)? {
                 let due = brew.now() + delay;
                 brew.state.lock().timers.push(Timer { due, ..timer });
             }
             Ok(())
         }
-        1 => image::notify(core, timer.user).await,
+        TIMER_IMAGE_READY => image::notify(core, timer.user).await,
+        TIMER_SOUND_DONE => sound::done(core, brew, timer.user).await,
+        function if function < TIMER_HOST => Ok(()),
         function if function == timer.user => call_callback(core, function).await,
         function => {
             tracing::debug!("timer {function:#x}({:#x})", timer.user);

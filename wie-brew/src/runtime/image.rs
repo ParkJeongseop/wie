@@ -8,7 +8,7 @@ use wie_core_arm::ArmCore;
 use wie_util::{Result, read_generic, write_generic};
 
 use super::{
-    Brew, Interface, Timer, add_ref,
+    Brew, Interface, TIMER_ANIMATE, TIMER_IMAGE_READY, Timer, add_ref,
     bitmap::{self, Dib, MAGENTA, ROP_COPY, ROP_TRANSPARENT, Rect},
     display::Display,
     file::drain,
@@ -57,6 +57,18 @@ pub fn create(core: &mut ArmCore, brew: &Brew, data: &[u8]) -> Result<u32> {
 fn load(core: &mut ArmCore, brew: &Brew, image: u32, data: &[u8]) -> Result<bool> {
     let Ok(decoded) = decode_image(data) else {
         tracing::warn!("Undecodable image, {} bytes starting {:02x?}", data.len(), &data[..data.len().min(8)]);
+        // An animation in the handset's own format: keep its size so that layout still works,
+        // and draw nothing.
+        if data.starts_with(b"SAF\0") && data.len() > 16 {
+            let mut record: ImageRecord = read_generic(core, image)?;
+            record.width = data[14] as u16;
+            record.height = data[15] as u16;
+            record.frame_width = record.width;
+            record.frames = 1;
+            record.size = [record.width as i16, record.height as i16];
+            write_generic(core, image, record)?;
+            return Ok(true);
+        }
         return Ok(false);
     };
     let bitmap = bitmap::from_image(core, brew, &*decoded)?;
@@ -230,7 +242,7 @@ pub async fn call(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Result<u3
             tracing::debug!("IImage::Stop({image:#x})");
             record.running = 0;
             write_generic(core, image, record)?;
-            brew.state.lock().timers.retain(|x| !(x.function == 0 && x.user == image));
+            brew.state.lock().timers.retain(|x| !(x.function == TIMER_ANIMATE && x.user == image));
             Ok(0)
         }
         8 => {
@@ -243,7 +255,7 @@ pub async fn call(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Result<u3
                 let due = brew.now();
                 brew.state.lock().timers.push(Timer {
                     due,
-                    function: 1,
+                    function: TIMER_IMAGE_READY,
                     user: image,
                 });
             }
@@ -258,7 +270,7 @@ pub async fn call(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Result<u3
                 let due = brew.now();
                 brew.state.lock().timers.push(Timer {
                     due,
-                    function: 1,
+                    function: TIMER_IMAGE_READY,
                     user: image,
                 });
             }
