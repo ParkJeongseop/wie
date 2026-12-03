@@ -418,6 +418,8 @@ async fn handle_interface(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Res
     let method = id.0 & 0xff;
     let interface = Interface::from_raw(id.0 >> 8).ok_or_else(|| WieError::FatalError(format!("Unknown interface call {:#x}", id.0)))?;
 
+    tracing::trace!("{interface:?} method {method} from {lr:#x}");
+
     let result = match interface {
         Interface::Shell => shell::call(core, brew, method).await?,
         Interface::Display => display::call(core, brew, method).await?,

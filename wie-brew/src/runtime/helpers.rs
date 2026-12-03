@@ -13,7 +13,7 @@ use wie_backend::canvas::decode_image;
 use wie_core_arm::{ArmCore, ResultWriter, SvcId};
 use wie_util::{ByteWrite, Result, WieError, read_generic, write_generic};
 
-use crate::encoding::{bytes_from_wide, decode, wide_from_bytes};
+use crate::encoding::{bytes_from_wide, decode, decode_bytes, wide_from_bytes};
 
 use super::{
     Brew, Interface, alloc, bitmap, free,
@@ -298,7 +298,11 @@ pub async fn handle(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Result<()
             write_string(core, a[0] + length, &text)?;
             a[0]
         }
-        "strcmp" => compare(&read_string(core, a[0])?, &read_string(core, a[1])?),
+        "strcmp" => {
+            let (left, right) = (read_string(core, a[0])?, read_string(core, a[1])?);
+            tracing::trace!("strcmp({:?}, {:?})", decode_bytes(&left), decode_bytes(&right));
+            compare(&left, &right)
+        }
         "strlen" => read_string(core, a[0])?.len() as u32,
         "strchr" | "strrchr" => {
             let text = read_string(core, a[0])?;

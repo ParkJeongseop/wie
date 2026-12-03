@@ -17,10 +17,9 @@ use super::{
     release, text,
 };
 
-/// Words of the device record that point at the screen's pixels: where the handset this
-/// platform names itself as (`telephony::HANDSET_MODEL`) kept the pointer, and where two
-/// other 16-bit handsets did.
-const DEVICE_PIXELS: [u32; 3] = [4, 8, 0x1a];
+/// Words of the device record that point at the screen's pixels, and those that hold its width.
+const DEVICE_PIXELS: [u32; 6] = [3, 4, 5, 8, 0x1a, 0x1b];
+const DEVICE_WIDTH: [u32; 2] = [1, 0x18];
 const DEVICE_SIZE: u32 = 0x80;
 
 const COLOR_TEXT: usize = 1;
@@ -41,16 +40,24 @@ const TEXT_UNDERLINE: u32 = 0x2000;
 const TEXT_INVERTED: u32 = 0x4000;
 const TEXT_TRANSPARENT: u32 = 0x8000;
 
+/// The display's record. Besides this platform's own fields it carries what modules that
+/// draw straight to the screen look for inside a handset's display object, each kind of
+/// handset at its own place: a pointer to a device record at 0x0c and 0x70, the screen's width
+/// at 0x10 and 0x5c, and the screen bitmap at 0x60.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct Display {
     vtable: u32,
     references: u32,
     pub destination: u32,
-    /// The handset's own display record. Modules that draw straight to the screen reach into
-    /// it at offsets they keep per handset model, see `DEVICE_PIXELS`.
     device: u32,
+    width: u32,
     clip: [i16; 4],
+    reserved: [u32; 16],
+    width_again: u32,
+    screen: u32,
+    padding: [u32; 3],
+    device_again: u32,
     colors: [u32; COLORS],
 }
 
@@ -86,12 +93,21 @@ pub fn create(core: &mut ArmCore, brew: &Brew) -> Result<u32> {
     let display = brew.new_object(core, Interface::Display, size_of::<Display>() as u32)?;
     let mut record = Display::read(core, display)?;
     record.destination = screen;
+    // The device record: the screen's width at 0x04 and 0x60, and a pointer to its pixels
+    // wherever one kind of handset or another kept it.
     let device = super::alloc(core, DEVICE_SIZE)?;
     let pixels = Dib::read(core, screen)?.pixels;
     for word in DEVICE_PIXELS {
         write_generic(core, device + word * 4, pixels)?;
     }
+    for word in DEVICE_WIDTH {
+        write_generic(core, device + word * 4, width)?;
+    }
     record.device = device;
+    record.device_again = device;
+    record.width = width;
+    record.width_again = width;
+    record.screen = screen;
     record.clip = [0, 0, width as i16, height as i16];
     record.colors = [0; COLORS];
     for index in [COLOR_BACKGROUND, 4, 6, 10] {

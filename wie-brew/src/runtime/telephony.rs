@@ -55,9 +55,9 @@ pub async fn call_license(core: &mut ArmCore, brew: &mut Brew, method: u32) -> R
 /// The carrier's handset information object. Its one query fills a record with the handset's
 /// model name (ten bytes) and the subscriber's number (from offset 10), and answers true.
 /// Modules pick per-handset settings by the model, and some refuse one they do not list.
-/// The model named is one with a 16-bit screen, which the display's device record is laid out
-/// for.
-pub const HANDSET_MODEL: &[u8] = b"KTF-X2000\0";
+/// The model named is one with a 16-bit screen that the modules seen treat as an ordinary
+/// handset: others are on their lists of models to handle specially.
+pub const HANDSET_MODEL: &[u8] = b"V711\0\0\0\0\0\0";
 
 pub async fn call_subscriber(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Result<u32> {
     let object = core.read_param(0)?;
