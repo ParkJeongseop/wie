@@ -13,6 +13,8 @@ use wie_backend::canvas::decode_image;
 use wie_core_arm::{ArmCore, ResultWriter, SvcId};
 use wie_util::{ByteWrite, Result, WieError, read_generic, write_generic};
 
+use crate::encoding::{bytes_from_wide, decode, wide_from_bytes};
+
 use super::{
     Brew, Interface, alloc, bitmap, free,
     memory::{HEAP_SIZE, read, read_string, read_wide, realloc, used_size, write_string, write_wide},
@@ -381,7 +383,7 @@ pub async fn handle(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Result<()
             if a[1] >= 2 {
                 write_wide(core, a[0], &text)?;
             }
-            tracing::debug!("wsprintf() -> {:?}", String::from_utf16_lossy(&text));
+            tracing::debug!("wsprintf() -> {:?}", decode(&text));
             0
         }
         "strtowstr" | "strexpand" => {
@@ -390,7 +392,7 @@ pub async fn handle(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Result<()
             if name == "strexpand" && (a[1] as i32) >= 0 {
                 bytes.truncate(a[1] as usize);
             }
-            let mut text: Vec<u16> = EUC_KR.decode(&bytes).0.encode_utf16().collect();
+            let mut text = wide_from_bytes(&bytes);
             text.truncate((size as usize / 2).saturating_sub(1));
             if size >= 2 {
                 write_wide(core, destination, &text)?;
@@ -403,8 +405,7 @@ pub async fn handle(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Result<()
             if name == "wstrcompress" && (a[1] as i32) >= 0 {
                 units.truncate(a[1] as usize);
             }
-            let text = String::from_utf16_lossy(&units);
-            let mut bytes = EUC_KR.encode(&text).0.into_owned();
+            let mut bytes = bytes_from_wide(&units);
             // Cut at a character boundary: a lone lead byte must not end the string.
             let limit = (size as usize).saturating_sub(1);
             if bytes.len() > limit {

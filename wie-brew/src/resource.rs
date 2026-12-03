@@ -8,7 +8,7 @@
 
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
-use encoding_rs::EUC_KR;
+use crate::encoding::{decode, wide_from_bytes};
 
 pub const TYPE_STRING: u16 = 1;
 pub const TYPE_IMAGE: u16 = 6;
@@ -67,13 +67,14 @@ impl ResourceFile {
         Some(&self.data[begin..end])
     }
 
-    /// A string record as UTF-16 units. Its first two bytes say how it is stored: `FF FE` for
-    /// UTF-16, `FE FE` for EUC-KR, anything else is the text itself, a byte to a character.
+    /// A string record as wide units. Its first two bytes say how it is stored: `FF FE` for
+    /// UTF-16, `FE FE` for the handset's multi-byte character set, anything else is the text
+    /// itself, a byte to a character.
     pub fn string(&self, id: u16) -> Option<Vec<u16>> {
         let record = self.get(TYPE_STRING, id)?;
         Some(match record {
             [0xff, 0xfe, text @ ..] => text.chunks_exact(2).map(|x| u16::from_le_bytes([x[0], x[1]])).collect(),
-            [0xfe, 0xfe, text @ ..] => EUC_KR.decode(text).0.encode_utf16().collect(),
+            [0xfe, 0xfe, text @ ..] => wide_from_bytes(text),
             text => text.iter().map(|&x| x as u16).collect(),
         })
     }
@@ -103,7 +104,7 @@ impl ResourceFile {
     pub fn applet_name(&self) -> Option<String> {
         let record = self.get(TYPE_BINARY, MIF_APPLET)?;
         let id = word(record, 8).filter(|&id| id != 0).unwrap_or(MIF_NAME as usize) as u16;
-        Some(String::from_utf16_lossy(&self.string(id)?))
+        Some(decode(&self.string(id)?))
     }
 }
 
@@ -147,7 +148,7 @@ mod tests {
 
         assert_eq!(resources.string(1).unwrap(), [0x4f, 0x6e]);
         assert_eq!(resources.string(2).unwrap(), [0x41, 0xac00]);
-        assert_eq!(resources.string(3).unwrap(), [0xac00]);
+        assert_eq!(resources.string(3).unwrap(), [0xa1b0]);
         assert!(resources.string(4).is_none());
     }
 

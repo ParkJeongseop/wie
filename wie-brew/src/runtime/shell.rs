@@ -11,7 +11,10 @@ use wie_backend::{Event, KeyCode};
 use wie_core_arm::{ArmCore, ResultWriter, SvcId};
 use wie_util::{ByteWrite, Result, read_generic, write_generic};
 
-use crate::resource::{ResourceFile, TYPE_IMAGE};
+use crate::{
+    encoding::decode,
+    resource::{ResourceFile, TYPE_IMAGE},
+};
 
 use super::{
     Brew, ECLASSNOTSUPPORT, EFAILED, Interface, SUCCESS, TIMER_ANIMATE, TIMER_CONNECT, TIMER_HOST, TIMER_IMAGE_READY, TIMER_SOUND_DONE, Timer,
@@ -180,7 +183,8 @@ fn device_info(core: &mut ArmCore, brew: &Brew, info: u32) -> Result<()> {
     let (width, height) = brew.screen_size();
     let size: u16 = read_generic(core, info + 44)?;
     core.write_bytes(info, &[0; 44])?;
-    write_generic(core, info, [width as u16, height as u16, 0, 0, 4, 0xff, 100, 16])?;
+    // The character set is KS C 5601.
+    write_generic(core, info, [width as u16, height as u16, 0, 0, 4, 0xfe, 100, 16])?;
     write_generic(core, info + 20, 100u32)?;
     write_generic(core, info + 24, 0x80_0000u32)?;
     // Vibrator, MIDI and compact audio are present.
@@ -319,7 +323,7 @@ pub async fn call(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Result<u3
                 a[1] & 0xffff,
                 a[2],
                 a[3],
-                text.as_ref().map(|x| String::from_utf16_lossy(x))
+                text.as_ref().map(|x| decode(x))
             );
             let Some(mut text) = text else {
                 if a[3] >= 2 {

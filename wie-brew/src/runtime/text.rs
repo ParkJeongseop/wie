@@ -1,8 +1,6 @@
 //! Text, drawn with the platform font into bitmaps.
 
-use alloc::{string::String, vec::Vec};
-
-use encoding_rs::EUC_KR;
+use alloc::vec::Vec;
 
 use wie_backend::{
     Font,
@@ -10,6 +8,8 @@ use wie_backend::{
 };
 use wie_core_arm::ArmCore;
 use wie_util::Result;
+
+use crate::encoding::decode;
 
 use super::bitmap::{Dib, Rect};
 
@@ -19,33 +19,6 @@ pub const FONT_LARGE: u32 = 0x8002;
 pub fn metrics(font: u32) -> (f32, i32, i32) {
     // The platform font is drawn on a 16-pixel grid at 12 points and a 12-pixel one at 9.
     if font == FONT_LARGE { (12.0, 14, 2) } else { (9.0, 10, 2) }
-}
-
-/// The text a string of 16-bit units stands for. Modules hand over either real wide characters
-/// or, as handsets with a Korean character set took them, the bytes of an EUC-KR string read two
-/// at a time. The second is assumed when the bytes form such a string with no zero byte inside.
-pub fn decode(units: &[u16]) -> String {
-    let bytes: Vec<u8> = units.iter().flat_map(|x| x.to_le_bytes()).take_while(|&x| x != 0).collect();
-    let whole = bytes.len() + 1 >= units.len() * 2;
-    let mut packed = whole && units.iter().any(|x| x >> 8 != 0);
-    let mut index = 0;
-    while packed && index < bytes.len() {
-        match bytes[index] {
-            0x20..=0x7e | b'\n' | b'\r' | b'\t' => index += 1,
-            0xa1..=0xfe if bytes.get(index + 1).is_some_and(|x| (0xa1..=0xfe).contains(x)) => index += 2,
-            _ => packed = false,
-        }
-    }
-    if packed {
-        EUC_KR.decode(&bytes).0.into_owned()
-    } else {
-        String::from_utf16_lossy(units)
-    }
-}
-
-/// The text of a byte string in the handset's character set.
-pub fn decode_bytes(bytes: &[u8]) -> String {
-    EUC_KR.decode(bytes).0.into_owned()
 }
 
 pub fn width(font: &Font, kind: u32, text: &[u16]) -> i32 {
@@ -77,7 +50,7 @@ pub fn draw(core: &mut ArmCore, font: &Font, kind: u32, bitmap: u32, clip: Rect,
     }
 
     let mut canvas = ImageBufferCanvas::new(VecImageBuffer::<ArgbPixel>::new(width as u32, height as u32));
-    let ink = Color {
+    let white = Color {
         a: 255,
         r: 255,
         g: 255,
@@ -89,16 +62,25 @@ pub fn draw(core: &mut ArmCore, font: &Font, kind: u32, bitmap: u32, clip: Rect,
         width: width as u32,
         height: height as u32,
     };
-    canvas.draw_text(font, &decode(text), 0, 0, size, TextAlignment::Left, ink, whole);
+    canvas.draw_text(font, &decode(text), 0, 0, size, TextAlignment::Left, white, whole);
     let glyphs = canvas.into_inner();
 
     let mut rows = dib.rows(core, area.y, area.height)?;
+    let ink = rows.dib.components(color, &[]);
     let mut line: Vec<Color> = alloc::vec![Color { a: 0, r: 0, g: 0, b: 0 }; area.width as usize];
     for row in area.y..area.y + area.height {
         glyphs.get_pixels(area.x - x, row - y, &mut line);
         for (column, pixel) in line.iter().enumerate() {
-            if pixel.a != 0 && pixel.r >= 128 {
-                rows.set(area.x + column as i32, row, color);
+            // The glyph is white on clear: its red level is how much of the pixel the ink covers.
+            let coverage = if pixel.a == 0 { 0 } else { pixel.r as u32 };
+            let at = area.x + column as i32;
+            if coverage >= 224 {
+                rows.set(at, row, color);
+            } else if coverage >= 32 {
+                let (red, green, blue) = rows.rgb(at, row);
+                let mix = |ink: u8, paper: u8| ((ink as u32 * coverage + paper as u32 * (255 - coverage)) / 255) as u8;
+                let blended = rows.native(mix(ink.0, red), mix(ink.1, green), mix(ink.2, blue));
+                rows.set(at, row, blended);
             }
         }
     }

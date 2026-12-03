@@ -8,6 +8,8 @@ use bytemuck::{Pod, Zeroable};
 use wie_core_arm::ArmCore;
 use wie_util::{Result, read_generic, write_generic};
 
+use crate::encoding::{decode, wide_from_bytes};
+
 use super::{
     Brew, Interface, add_ref, alloc,
     bitmap::{self, ROP_COPY, Rect, pack565},
@@ -245,7 +247,7 @@ async fn handle_event(core: &mut ArmCore, brew: &Brew, interface: Interface, obj
             let mut units = read_wide(core, control.text)?;
             if (KEY_0..=KEY_POUND).contains(&key) {
                 // The handset's own entry method stands in for multi-tap input.
-                let current = text::decode(&units);
+                let current = decode(&units);
                 if let Some(entered) = brew.system.platform().text_input(&current).await {
                     units = entered.encode_utf16().collect();
                 } else if key < KEY_0 + 10 {
@@ -452,7 +454,7 @@ pub async fn call(core: &mut ArmCore, brew: &mut Brew, interface: Interface, met
         (_, "SetTextEx") => {
             let bytes = read_string(core, a[0])?;
             let mut units = if a[2] & 0xff != 0 { read_wide(core, control.text)? } else { Vec::new() };
-            units.extend(text::decode_bytes(&bytes).encode_utf16());
+            units.extend(wide_from_bytes(&bytes));
             let mut slot = control.text;
             store(core, &mut slot, &units)?;
             control.text = slot;

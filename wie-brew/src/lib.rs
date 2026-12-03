@@ -2,6 +2,7 @@
 extern crate alloc;
 
 mod emulator;
+mod encoding;
 mod resource;
 mod runtime;
 
