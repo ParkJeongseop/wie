@@ -16,6 +16,7 @@ use super::{Brew, Interface, add_ref, generic, release};
 /// block before it.
 pub const HEAP_BASE: u32 = 0x0200_0000;
 pub const HEAP_SIZE: u32 = 0x0060_0000;
+const HEAP_MARGIN: u32 = 0x0100_0000;
 const FIRST_BLOCK: u32 = HEAP_BASE + 8;
 const HEADER: u32 = 8;
 const USED: u32 = 1;
@@ -24,7 +25,9 @@ const SLACK: u32 = 64;
 const NO_ZERO: u32 = 0x8000_0000;
 
 pub fn init(core: &mut ArmCore) -> Result<()> {
-    core.map(HEAP_BASE, HEAP_SIZE)?;
+    // Memory on either side of the heap is there too, as a handset's RAM around its heap was:
+    // modules follow stale and miscomputed pointers a little way outside it and read on.
+    core.map(HEAP_BASE - HEAP_MARGIN, HEAP_SIZE + HEAP_MARGIN * 2)?;
     write_generic(core, HEAP_BASE, [FIRST_BLOCK, 0u32])?;
     write_generic(core, FIRST_BLOCK, [HEAP_BASE + HEAP_SIZE - FIRST_BLOCK, 0u32])
 }
@@ -61,7 +64,14 @@ pub fn alloc(core: &mut ArmCore, size: u32) -> Result<u32> {
                 write_generic(core, header, [taken | USED, previous])?;
                 let next_hint = lowest_free.unwrap_or(header + taken).min(end - HEADER);
                 write_generic(core, HEAP_BASE, [next_hint, used + taken])?;
-                core.write_bytes(header + HEADER, &vec![0; (taken - HEADER) as usize])?;
+                // The block is zeroed; the spare room after it is not all zero, as memory past a
+                // block on a handset held whatever was there before. A scan that runs off the end
+                // of a block, for the end of a string or of a line, finds either within two bytes.
+                let mut contents = vec![0; (taken - HEADER) as usize];
+                for (index, byte) in contents.iter_mut().enumerate().skip(size as usize) {
+                    *byte = if index % 2 == 0 { 0 } else { b'\n' };
+                }
+                core.write_bytes(header + HEADER, &contents)?;
                 return Ok(header + HEADER);
             }
             lowest_free.get_or_insert(header);

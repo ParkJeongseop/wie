@@ -21,7 +21,7 @@ use alloc::{collections::BTreeMap, format, string::String, sync::Arc, vec::Vec};
 use spin::Mutex;
 
 use wie_backend::System;
-use wie_core_arm::{ArmCore, ResultWriter, SvcId};
+use wie_core_arm::{ArmCore, JumpTo, ResultWriter, SvcId};
 use wie_util::{Result, WieError, read_generic, write_generic};
 
 use crate::resource::ResourceFile;
@@ -35,6 +35,9 @@ pub use self::{
 const SVC_HELPER: u32 = 1;
 const SVC_INTERFACE: u32 = 2;
 const SVC_CANCEL: u32 = 3;
+/// The debugger call number of the ARM toolchain. Modules built with debug output left in
+/// make it, and a handset with no debugger attached carried on.
+const SVC_SEMIHOSTING: u32 = 0xab;
 
 /// Where the first module is loaded. The two words before a module hold the helper table's
 /// version and address.
@@ -252,6 +255,7 @@ impl Brew {
         core.register_svc_handler(SVC_HELPER, helpers::handle, self)?;
         core.register_svc_handler(SVC_INTERFACE, handle_interface, self)?;
         core.register_svc_handler(SVC_CANCEL, shell::handle_cancel, self)?;
+        core.register_svc_handler(SVC_SEMIHOSTING, handle_semihosting, self)?;
         let cancel_stub = core.make_svc_stub(SVC_CANCEL, 0u32)?;
         self.state.lock().cancel_stub = cancel_stub;
         Ok(())
@@ -437,6 +441,13 @@ async fn handle_interface(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Res
 
     brew.check_heap(core, || format!("{interface:?} method {method}"));
     result.write(core, lr)
+}
+
+async fn handle_semihosting(core: &mut ArmCore, _brew: &mut Brew, _id: SvcId) -> Result<JumpTo> {
+    let context = core.save_context();
+    tracing::debug!("debugger call {:#x}({:#x}) at {:#x}", context.r0, context.r1, context.pc);
+    // Execution goes on after the call, in the instruction set it was made from.
+    Ok(JumpTo(context.pc | (context.cpsr >> 5 & 1)))
 }
 
 /// What an interface without an implementation answers: reference counting works and everything
