@@ -51,31 +51,34 @@ pub fn decode_bytes(bytes: &[u8]) -> String {
 }
 
 /// The text a string of 16-bit units stands for, whichever of the three forms it is in.
+///
+/// Both handset forms are the same bytes once each unit is written out as one byte when its
+/// high half is zero and as two otherwise, low half first; a module may even mix them in one
+/// string. Units whose bytes do not make a string in the handset's character set are UTF-16.
 pub fn decode(units: &[u16]) -> String {
-    // The bytes of a multi-byte string read two at a time: no zero byte before the end, and
-    // the bytes form a valid string.
-    let bytes: Vec<u8> = units.iter().flat_map(|x| x.to_le_bytes()).take_while(|&x| x != 0).collect();
-    let whole = bytes.len() + 1 >= units.len() * 2;
-    let mut packed = whole && units.iter().any(|x| x >> 8 != 0);
+    let bytes: Vec<u8> = units
+        .iter()
+        .flat_map(|x| {
+            let [low, high] = x.to_le_bytes();
+            [Some(low), (high != 0).then_some(high)]
+        })
+        .flatten()
+        .collect();
+
+    let mut handset = units.iter().any(|x| x >> 8 != 0);
     let mut index = 0;
-    while packed && index < bytes.len() {
+    while handset && index < bytes.len() {
         match bytes[index] {
             0x20..=0x7e | b'\n' | b'\r' | b'\t' => index += 1,
             first if bytes.get(index + 1).is_some_and(|second| two_byte(first, *second)) => index += 2,
-            _ => packed = false,
+            _ => handset = false,
         }
     }
-    if packed {
-        return decode_bytes(&bytes);
-    }
-
-    // One character to a unit, in the handset's form.
-    let handset = units.iter().all(|x| x >> 8 == 0 || two_byte(*x as u8, (x >> 8) as u8)) && units.iter().any(|x| x >> 8 != 0);
     if handset {
-        return decode_bytes(&bytes_from_wide(units));
+        decode_bytes(&bytes)
+    } else {
+        String::from_utf16_lossy(units)
     }
-
-    String::from_utf16_lossy(units)
 }
 
 #[cfg(test)]
@@ -94,6 +97,9 @@ mod tests {
 
         // The same bytes followed by another, read two at a time.
         assert_eq!(decode(&[0xa1b0, 0x4241]), "가AB");
+
+        // Both in one string, with a unit that holds a single byte in the middle.
+        assert_eq!(decode(&[0xa1b0, 0x2020, 0x0020, 0xa1b0]), "가   가");
 
         let utf16: Vec<u16> = "가 A".encode_utf16().collect();
         assert_eq!(decode(&utf16), "가 A");

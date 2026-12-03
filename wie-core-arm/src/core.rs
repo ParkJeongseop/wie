@@ -511,6 +511,14 @@ impl ArmCore {
         Ok(address + 1)
     }
 
+    /// Keeps code in a range on the interpreter. Code that appears in memory after loading is
+    /// otherwise compiled the first time a page of it runs and stays compiled until the guest
+    /// flushes its instruction cache; a guest that rewrites code in place without flushing, as
+    /// one built for a processor without a cache may, must not have that memory compiled.
+    pub fn interpret_code_in(&mut self, address: u32, size: u32) {
+        self.inner.lock().engine.record_host_code(address, size as usize);
+    }
+
     pub fn map(&mut self, address: u32, size: u32) -> Result<()> {
         tracing::trace!("Map address: {address:#x}, size: {size:#x}");
 

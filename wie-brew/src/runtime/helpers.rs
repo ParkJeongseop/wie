@@ -512,10 +512,12 @@ pub async fn handle(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Result<()
         "OEMStrSize" => read_string(core, a[0])?.len() as u32 + 1,
         "GetAEEVersion" => {
             tracing::debug!("GetAEEVersion({:#x}, {}, {:#x})", a[0], a[1], a[2]);
+            // The text is written for the two plain forms only. A module asking for another form
+            // has been seen to pass a size larger than its buffer and use only the number.
             if a[0] != 0 && a[1] != 0 {
-                if a[2] & 1 != 0 {
+                if a[2] == 1 {
                     write_string(core, a[0], &b"2.1.3"[..(a[1] as usize - 1).min(5)])?;
-                } else {
+                } else if a[2] == 0 {
                     write_wide(core, a[0], &widen(b"2.1.3")[..(a[1] as usize / 2).saturating_sub(1).min(5)])?;
                 }
             }

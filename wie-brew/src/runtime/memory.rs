@@ -28,6 +28,9 @@ pub fn init(core: &mut ArmCore) -> Result<()> {
     // Memory on either side of the heap is there too, as a handset's RAM around its heap was:
     // modules follow stale and miscomputed pointers a little way outside it and read on.
     core.map(HEAP_BASE - HEAP_MARGIN, HEAP_SIZE + HEAP_MARGIN * 2)?;
+    // Modules unpack code into the heap and replace it there; their handsets' processors had no
+    // instruction cache to flush.
+    core.interpret_code_in(HEAP_BASE, HEAP_SIZE);
     write_generic(core, HEAP_BASE, [FIRST_BLOCK, 0u32])?;
     write_generic(core, FIRST_BLOCK, [HEAP_BASE + HEAP_SIZE - FIRST_BLOCK, 0u32])
 }
