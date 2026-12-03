@@ -328,8 +328,14 @@ module (`.mod`) with a module information file (`.mif`) and resource files
 - **Objects**: guest records whose first word is a function table of host
   stubs; tables live apart from the heap. Interfaces without an implementation
   count references and answer zero. The carrier's own classes are 0x18000fe
-  (subscriber numbers), 0x18000fc (a socket companion) and 0x1001105 (the
-  network manager under another number).
+  (the handset's model name and the subscriber's number), 0x18000fc (a socket
+  companion) and 0x1001105 (the network manager under another number).
+- **Handset**: the platform names itself `KTF-X2000`, a model with a 16-bit
+  screen. Modules keep tables of models and refuse one they do not list, and
+  those that draw straight to the screen find its pixels through the display
+  object's fourth word, at an offset they keep per model; the display's device
+  record holds the pointer at that model's offset. Calls to the toolchain's
+  debugger (`svc 0xab`) are ignored.
 - **Heap**: one six-megabyte stretch handed out lowest address first, with
   spare room after each block and double frees ignored. Modules lean on the
   closeness of blocks: one protection library tells a pointer into the heap by
