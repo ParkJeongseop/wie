@@ -104,6 +104,11 @@ impl BrewEmulator {
         Self::package(files)?.information.applet_name()
     }
 
+    /// The application's picture, as the bitmap file its information file carries.
+    pub fn archive_icon(files: &BTreeMap<String, Vec<u8>>) -> Option<Vec<u8>> {
+        Some(Self::package(files)?.information.largest_image()?.to_vec())
+    }
+
     /// The item number the carrier gave the application, which names its information file.
     pub fn archive_id(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
         Some(Self::package(files)?.id)

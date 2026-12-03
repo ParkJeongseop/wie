@@ -85,6 +85,12 @@ impl ResourceFile {
         record.get(*record.first()? as usize..)
     }
 
+    /// The largest picture in the file: for a module information file, the application's image.
+    pub fn largest_image(&self) -> Option<&[u8]> {
+        let id = self.records.iter().filter(|x| x.0.0 == TYPE_IMAGE).max_by_key(|x| x.1.1 - x.1.0)?.0.1;
+        self.image(id)
+    }
+
     /// The class of the first applet a module information file declares.
     pub fn applet_class(&self) -> Option<u32> {
         let record = self.get(TYPE_BINARY, MIF_APPLET)?;
