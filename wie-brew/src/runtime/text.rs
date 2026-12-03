@@ -43,6 +43,11 @@ pub fn decode(units: &[u16]) -> String {
     }
 }
 
+/// The text of a byte string in the handset's character set.
+pub fn decode_bytes(bytes: &[u8]) -> String {
+    EUC_KR.decode(bytes).0.into_owned()
+}
+
 pub fn width(font: &Font, kind: u32, text: &[u16]) -> i32 {
     string_width(font, &decode(text), metrics(kind).0) as i32
 }

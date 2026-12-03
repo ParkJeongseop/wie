@@ -2,6 +2,7 @@
 //! function tables.
 
 mod bitmap;
+mod controls;
 mod display;
 mod file;
 mod graphics;
@@ -34,6 +35,11 @@ pub use self::{
 const SVC_HELPER: u32 = 1;
 const SVC_INTERFACE: u32 = 2;
 const SVC_CANCEL: u32 = 3;
+
+/// Where the first module is loaded. The two words before a module hold the helper table's
+/// version and address.
+pub const MODULE_BASE: u32 = 0x0010_0000;
+const HELPER_VERSION: u32 = 0x0001_0000;
 
 /// Where function tables are kept.
 const TABLES_BASE: u32 = 0x3000_0000;
@@ -77,10 +83,11 @@ pub enum Interface {
     Font,
     Dialog,
     Subscriber,
+    CarrierSocket,
 }
 
 impl Interface {
-    const ALL: [Interface; 27] = [
+    const ALL: [Interface; 28] = [
         Self::Shell,
         Self::Display,
         Self::FileMgr,
@@ -108,6 +115,7 @@ impl Interface {
         Self::Font,
         Self::Dialog,
         Self::Subscriber,
+        Self::CarrierSocket,
     ];
 
     fn from_raw(raw: u32) -> Option<Self> {
@@ -143,6 +151,7 @@ impl Interface {
             Self::Font => names::FONT,
             Self::Dialog => names::DIALOG,
             Self::Subscriber => &["AddRef", "Release", "GetInfo"],
+            Self::CarrierSocket => &["AddRef", "Release", "Attach"],
         }
     }
 }
@@ -184,9 +193,15 @@ pub struct State {
     pub started: u64,
     vtables: BTreeMap<Interface, u32>,
     next_table: u32,
+    helpers: u32,
+    next_module: u32,
+    /// Extension modules of the package by the class they export, and the loaded ones' module objects.
+    pub extensions: Vec<(u32, Arc<Vec<u8>>)>,
+    pub loaded_extensions: BTreeMap<u32, u32>,
     pub cancel_stub: u32,
     pub sound: sound::SoundState,
     warned: BTreeMap<(u32, u32), ()>,
+    heap_damaged: bool,
 }
 
 #[derive(Clone)]
@@ -216,9 +231,14 @@ impl Brew {
                 started,
                 vtables: BTreeMap::new(),
                 next_table: TABLES_BASE,
+                helpers: 0,
+                next_module: MODULE_BASE,
+                extensions: Vec::new(),
+                loaded_extensions: BTreeMap::new(),
                 cancel_stub: 0,
                 sound: sound::SoundState::default(),
                 warned: BTreeMap::new(),
+                heap_damaged: false,
             })),
         }
     }
@@ -234,6 +254,49 @@ impl Brew {
         Ok(())
     }
 
+    /// Loads a module and returns the module object its entry point creates.
+    pub async fn load_module(&self, core: &mut ArmCore, module: &[u8]) -> Result<u32> {
+        let helpers = self.state.lock().helpers;
+        let helpers = if helpers == 0 {
+            let helpers = self.helper_table(core)?;
+            self.state.lock().helpers = helpers;
+            helpers
+        } else {
+            helpers
+        };
+        let base = {
+            let mut state = self.state.lock();
+            let base = state.next_module;
+            state.next_module = (base + module.len() as u32 + 0x1_1fff) & !0xffff;
+            base
+        };
+
+        let mut image = alloc::vec![0u8; 0x1000];
+        image[0xff8..0xffc].copy_from_slice(&HELPER_VERSION.to_le_bytes());
+        image[0xffc..].copy_from_slice(&helpers.to_le_bytes());
+        image.extend_from_slice(module);
+        core.load(&image, base - 0x1000, image.len())?;
+        core.prepare_execution().await?;
+
+        let shell = self.state.lock().shell;
+        let output = alloc(core, 4)?;
+        let status: u32 = core.run_function(base, &[shell, helpers, output]).await?;
+        let object: u32 = read_generic(core, output)?;
+        free(core, output)?;
+        if status != 0 || object == 0 {
+            return Err(WieError::FatalError(format!("The module at {base:#x} did not load: error {status}")));
+        }
+        Ok(object)
+    }
+
+    /// Asks a module object for an instance of a class, written to `output`.
+    pub async fn module_create(&self, core: &mut ArmCore, module: u32, class: u32, output: u32) -> Result<u32> {
+        let shell = self.state.lock().shell;
+        let table: u32 = read_generic(core, module)?;
+        let create: u32 = read_generic(core, table + 8)?;
+        core.run_function(create, &[module, shell, class, output]).await
+    }
+
     /// Reserves a function table of `count` entries. Tables live apart from the heap, as a
     /// handset's are in its ROM: modules that probe an object for pointers into the heap must not
     /// find its function table among them.
@@ -245,7 +308,7 @@ impl Brew {
     }
 
     /// The table of helper functions a module finds just before its first instruction.
-    pub fn helper_table(&self, core: &mut ArmCore) -> Result<u32> {
+    fn helper_table(&self, core: &mut ArmCore) -> Result<u32> {
         // Past the named entries a newer module may look for more; they answer as unknown helpers.
         let count = names::HELPERS.len() as u32 + 32;
         let table = self.table(count);
@@ -291,6 +354,18 @@ impl Brew {
     pub fn screen_size(&self) -> (u32, u32) {
         let screen = self.system.platform().screen();
         (screen.width(), screen.height())
+    }
+
+    /// While tracing, reports the first call after which the heap is found damaged.
+    pub fn check_heap(&self, core: &ArmCore, call: impl Fn() -> String) {
+        if tracing::enabled!(tracing::Level::TRACE)
+            && !self.state.lock().heap_damaged
+            && let Some(block) = memory::first_damage(core)
+        {
+            self.state.lock().heap_damaged = true;
+            let lr = core.read_pc_lr().map(|x| x.1).unwrap_or(0);
+            tracing::error!("The heap is damaged at {block:#x} after {} from {lr:#x}", call());
+        }
     }
 
     /// The running applet.
@@ -344,6 +419,7 @@ async fn handle_interface(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Res
         Interface::File => file::call_file(core, brew, method).await?,
         Interface::MemAStream => file::call_memory_stream(core, brew, method).await?,
         Interface::Image => image::call(core, brew, method).await?,
+        Interface::MenuCtl | Interface::TextCtl | Interface::Static => controls::call(core, brew, interface, method).await?,
         Interface::Graphics => graphics::call(core, brew, method).await?,
         Interface::Heap => memory::call_heap(core, brew, method).await?,
         Interface::SoundPlayer => sound::call_player(core, brew, method).await?,
@@ -356,6 +432,7 @@ async fn handle_interface(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Res
         _ => generic(core, brew, interface, method)?,
     };
 
+    brew.check_heap(core, || format!("{interface:?} method {method}"));
     result.write(core, lr)
 }
 

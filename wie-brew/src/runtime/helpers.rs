@@ -11,11 +11,11 @@ use encoding_rs::EUC_KR;
 
 use wie_backend::canvas::decode_image;
 use wie_core_arm::{ArmCore, ResultWriter, SvcId};
-use wie_util::{ByteWrite, Result, read_generic, write_generic};
+use wie_util::{ByteWrite, Result, WieError, read_generic, write_generic};
 
 use super::{
     Brew, Interface, alloc, bitmap, free,
-    memory::{read, read_string, read_wide, realloc, write_string, write_wide},
+    memory::{HEAP_SIZE, read, read_string, read_wide, realloc, used_size, write_string, write_wide},
     names,
 };
 
@@ -465,7 +465,12 @@ pub async fn handle(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Result<()
             setup_native_image(core, brew, a[1], a[2], a[3])?
         }
         "malloc" => {
-            let block = alloc(core, a[0])?;
+            // Running out is an answer, not a fault: modules ask for more than there is to learn
+            // how much there is.
+            let block = match alloc(core, a[0]) {
+                Err(WieError::AllocationFailure) => 0,
+                other => other?,
+            };
             tracing::debug!("malloc({:#x}) -> {block:#x}", a[0]);
             block
         }
@@ -475,7 +480,10 @@ pub async fn handle(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Result<()
             0
         }
         "realloc" => {
-            let block = realloc(core, a[0], a[1])?;
+            let block = match realloc(core, a[0], a[1]) {
+                Err(WieError::AllocationFailure) => 0,
+                other => other?,
+            };
             tracing::debug!("realloc({:#x}, {:#x}) -> {block:#x}", a[0], a[1]);
             block
         }
@@ -669,13 +677,14 @@ pub async fn handle(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Result<()
             0x20_0000
         }
         "GetRAMFree" => {
+            let free = HEAP_SIZE - used_size(core)?;
             if a[0] != 0 {
-                write_generic(core, a[0], 0x80_0000u32)?;
+                write_generic(core, a[0], HEAP_SIZE)?;
             }
             if a[1] != 0 {
-                write_generic(core, a[1], 0x40_0000u32)?;
+                write_generic(core, a[1], free)?;
             }
-            0x60_0000
+            free
         }
         "wwritelong" | "wwritelongex" => {
             let text: Vec<u16> = (a[1] as i32).to_string().encode_utf16().collect();
@@ -703,6 +712,7 @@ pub async fn handle(core: &mut ArmCore, brew: &mut Brew, id: SvcId) -> Result<()
         }
     };
 
+    brew.check_heap(core, || format!("helper {name}"));
     result.write(core, lr)
 }
 

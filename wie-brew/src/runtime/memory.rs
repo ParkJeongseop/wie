@@ -1,6 +1,6 @@
 //! The module heap, and helpers to move bytes and strings to and from guest memory.
 
-use alloc::{vec, vec::Vec};
+use alloc::{format, vec, vec::Vec};
 
 use wie_core_arm::ArmCore;
 use wie_util::{ByteRead, ByteWrite, Result, WieError, read_generic, write_generic};
@@ -15,10 +15,11 @@ use super::{Brew, Interface, add_ref, generic, release};
 /// block has an eight-byte header: its size with bit 0 set while in use, and the size of the
 /// block before it.
 pub const HEAP_BASE: u32 = 0x0200_0000;
-pub const HEAP_SIZE: u32 = 0x0200_0000;
+pub const HEAP_SIZE: u32 = 0x0060_0000;
 const FIRST_BLOCK: u32 = HEAP_BASE + 8;
 const HEADER: u32 = 8;
 const USED: u32 = 1;
+const SLACK: u32 = 64;
 /// Set in a requested size to leave the block uninitialized.
 const NO_ZERO: u32 = 0x8000_0000;
 
@@ -31,7 +32,10 @@ pub fn init(core: &mut ArmCore) -> Result<()> {
 /// Allocates a zeroed block the module can later free.
 pub fn alloc(core: &mut ArmCore, size: u32) -> Result<u32> {
     let size = size & !NO_ZERO;
-    let needed = ((size + 7) & !7) + HEADER;
+    // Spare room follows every block. Modules size a bitmap file's buffer without its row
+    // padding and then write the padded rows, up to three bytes a row past the end; on a handset
+    // that landed in unused heap.
+    let needed = ((size + size / 4 + SLACK + 7) & !7) + HEADER;
     let [hint, used]: [u32; 2] = read_generic(core, HEAP_BASE)?;
     let end = HEAP_BASE + HEAP_SIZE;
 
@@ -39,6 +43,11 @@ pub fn alloc(core: &mut ArmCore, size: u32) -> Result<u32> {
     let mut lowest_free = None;
     while header < end {
         let [length, previous]: [u32; 2] = read_generic(core, header)?;
+        if length & !7 < HEADER || header + (length & !7) > end {
+            return Err(WieError::FatalError(format!(
+                "The heap is damaged at {header:#x}: block length {length:#x}"
+            )));
+        }
         if length & USED == 0 {
             if length >= needed {
                 // Split off the rest unless it is too small to be a block.
@@ -63,6 +72,21 @@ pub fn alloc(core: &mut ArmCore, size: u32) -> Result<u32> {
     Err(WieError::AllocationFailure)
 }
 
+/// Walks the heap and returns the first block whose header does not fit its neighbours.
+pub fn first_damage(core: &ArmCore) -> Option<u32> {
+    let end = HEAP_BASE + HEAP_SIZE;
+    let (mut header, mut before) = (FIRST_BLOCK, 0);
+    while header < end {
+        let [length, previous]: [u32; 2] = read_generic(core, header).ok()?;
+        if length & !7 < HEADER || header + (length & !7) > end || previous != before {
+            return Some(header);
+        }
+        before = length & !7;
+        header += before;
+    }
+    None
+}
+
 fn live_block(core: &ArmCore, block: u32) -> Option<u32> {
     if !(FIRST_BLOCK + HEADER..HEAP_BASE + HEAP_SIZE).contains(&block) || block & 7 != 0 {
         return None;
@@ -85,7 +109,7 @@ pub fn free(core: &mut ArmCore, block: u32) -> Result<()> {
         return Ok(());
     }
     let Some(mut length) = live_block(core, block) else {
-        tracing::warn!("Ignoring free of {block:#x}, not a live block");
+        tracing::debug!("Ignoring free of {block:#x}, not a live block");
         return Ok(());
     };
     let end = HEAP_BASE + HEAP_SIZE;
@@ -96,14 +120,21 @@ pub fn free(core: &mut ArmCore, block: u32) -> Result<()> {
 
     // Join with the free blocks on either side.
     if header + length < end {
-        let next: u32 = read_generic(core, header + length)?;
+        let [next, before]: [u32; 2] = read_generic(core, header + length)?;
+        if before != length {
+            tracing::warn!("The block at {block:#x} ({length:#x} bytes) was written past its end");
+        }
         if next & USED == 0 {
+            // An absorbed header is wiped, so that a stale pointer to its block is not taken
+            // for a live one: modules free blocks twice.
+            write_generic(core, header + length, [0u32, 0])?;
             length += next;
         }
     }
     if previous != 0 {
         let [before, further]: [u32; 2] = read_generic(core, header - previous)?;
         if before & USED == 0 {
+            write_generic(core, header, [0u32, 0])?;
             header -= previous;
             length += before;
             previous = further;
@@ -194,11 +225,17 @@ pub async fn call_heap(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Resu
         1 => release(core, object),
         2 => {
             tracing::debug!("IHeap::Malloc({a:#x})");
-            alloc(core, a)
+            match alloc(core, a) {
+                Err(WieError::AllocationFailure) => Ok(0),
+                other => other,
+            }
         }
         3 => {
             tracing::debug!("IHeap::Realloc({a:#x}, {b:#x})");
-            realloc(core, a, b)
+            match realloc(core, a, b) {
+                Err(WieError::AllocationFailure) => Ok(0),
+                other => other,
+            }
         }
         4 => {
             tracing::debug!("IHeap::Free({a:#x})");
@@ -214,7 +251,7 @@ pub async fn call_heap(core: &mut ArmCore, brew: &mut Brew, method: u32) -> Resu
         }
         6 => {
             tracing::debug!("IHeap::CheckAvail({a:#x})");
-            Ok((a < HEAP_SIZE / 4) as u32)
+            Ok((a < HEAP_SIZE - used_size(core)?) as u32)
         }
         7 => {
             tracing::debug!("IHeap::GetMemStats()");

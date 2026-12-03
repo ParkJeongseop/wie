@@ -3,7 +3,7 @@ use alloc::{
     collections::BTreeMap,
     format,
     string::{String, ToString},
-    vec,
+    sync::Arc,
     vec::Vec,
 };
 use core::pin::Pin;
@@ -14,12 +14,8 @@ use wie_util::{Result, WieError, read_generic, write_generic};
 
 use crate::{
     resource::ResourceFile,
-    runtime::{Brew, Interface, alloc, create_display, run},
+    runtime::{Brew, Interface, MODULE_BASE, alloc, create_display, run},
 };
-
-/// Where a module is loaded. The two words before it hold the helper table's version and address.
-const MODULE_BASE: u32 = 0x0010_0000;
-const HELPER_VERSION: u32 = 0x0001_0000;
 
 struct BrewTaskRunner {
     core: ArmCore,
@@ -30,6 +26,14 @@ impl TaskRunner for BrewTaskRunner {
     async fn run(&self, future: Pin<Box<dyn Future<Output = Result<()>> + Send>>) -> Result<()> {
         self.core.run_in_thread(move || future)?.await
     }
+}
+
+struct Package<'a> {
+    id: String,
+    information: ResourceFile,
+    module_name: &'a String,
+    module: &'a Vec<u8>,
+    extensions: Vec<(u32, Vec<u8>)>,
 }
 
 /// A BREW application: a native ARM module (`.mod`) with a module information file (`.mif`)
@@ -48,35 +52,73 @@ impl BrewEmulator {
         files.keys().any(|x| extension(x, ".mod")) && files.keys().any(|x| extension(x, ".mif"))
     }
 
-    fn information(files: &BTreeMap<String, Vec<u8>>) -> Option<(&String, ResourceFile)> {
-        let (name, data) = files.iter().find(|x| extension(x.0, ".mif"))?;
-        Some((name, ResourceFile::parse(data.clone())?))
+    /// The application's module information file, its module, and the extension modules packed
+    /// with it by the classes they export. A file's module is in a directory named after the file.
+    fn package(files: &BTreeMap<String, Vec<u8>>) -> Option<Package<'_>> {
+        let split = |name: &str| {
+            let (directory, file) = name.rsplit_once('/').map(|x| (format!("{}/", x.0), x.1)).unwrap_or((String::new(), name));
+            let stem = &file[..file.len() - 4];
+            // The file may itself be inside the directory named after it.
+            if directory.ends_with(&format!("{stem}/")) {
+                directory
+            } else {
+                format!("{directory}{stem}/")
+            }
+        };
+        let described: Vec<(&String, ResourceFile)> = files
+            .iter()
+            .filter(|x| extension(x.0, ".mif"))
+            .filter_map(|x| Some((x.0, ResourceFile::parse(x.1.clone())?)))
+            .collect();
+        let module_under = |directory: &str| files.iter().find(|x| extension(x.0, ".mod") && x.0.starts_with(directory));
+
+        let position = described.iter().position(|x| x.1.applet_class().is_some())?;
+        let mut extensions = Vec::new();
+        let mut extension_directories = Vec::new();
+        for (name, information) in described.iter().enumerate().filter(|x| x.0 != position).map(|x| x.1) {
+            let directory = split(name);
+            if let Some((_, module)) = module_under(&directory) {
+                extensions.extend(information.exported_classes().into_iter().map(|class| (class, module.clone())));
+                extension_directories.push(directory);
+            }
+        }
+
+        let (name, _) = &described[position];
+        let (module_name, module) = module_under(&split(name)).or_else(|| {
+            files
+                .iter()
+                .find(|x| extension(x.0, ".mod") && !extension_directories.iter().any(|directory| x.0.starts_with(directory)))
+        })?;
+        let (name, information) = described.into_iter().nth(position)?;
+        let stem = name.rsplit('/').next()?;
+        Some(Package {
+            id: stem[..stem.len() - 4].to_string(),
+            information,
+            module_name,
+            module,
+            extensions,
+        })
     }
 
     pub fn archive_title(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
-        Self::information(files)?.1.applet_name()
+        Self::package(files)?.information.applet_name()
     }
 
     /// The item number the carrier gave the application, which names its information file.
     pub fn archive_id(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
-        let (name, _) = Self::information(files)?;
-        let stem = name.rsplit('/').next()?;
-        Some(stem[..stem.len() - 4].to_string())
+        Some(Self::package(files)?.id)
     }
 
     pub fn from_archive(platform: Box<dyn Platform>, files: BTreeMap<String, Vec<u8>>, options: Options) -> Result<Self> {
-        let (module_name, module) = files
-            .iter()
-            .find(|x| extension(x.0, ".mod"))
-            .ok_or_else(|| WieError::FatalError("No module in the archive".into()))?;
-        let (_, information) = Self::information(&files).ok_or_else(|| WieError::FatalError("No module information file".into()))?;
-        let class_id = information
-            .applet_class()
-            .ok_or_else(|| WieError::FatalError("The module information file declares no applet".into()))?;
-        let id = Self::archive_id(&files).unwrap_or_default();
+        let package = Self::package(&files).ok_or_else(|| WieError::FatalError("No application module in the archive".into()))?;
+        let class_id = package.information.applet_class().unwrap_or_default();
+        let (id, module_name) = (package.id.clone(), package.module_name.clone());
         // Paths a module uses are relative to the directory its code is in.
         let directory = module_name.rsplit_once('/').map(|x| format!("{}/", x.0)).unwrap_or_default();
-        tracing::info!("Loading BREW module {module_name}, applet {class_id:#x}");
+        tracing::info!(
+            "Loading BREW module {module_name}, applet {class_id:#x}, {} extension classes",
+            package.extensions.len()
+        );
 
         let mut core = ArmCore::new(options)?;
         let system = System::new(platform, &id, &id, BrewTaskRunner { core: core.clone() });
@@ -92,7 +134,8 @@ impl BrewEmulator {
 
         Allocator::init(&mut core)?;
         let brew = Brew::new(&system, class_id, names);
-        let module = module.clone();
+        brew.state.lock().extensions = package.extensions.into_iter().map(|x| (x.0, Arc::new(x.1))).collect();
+        let module = package.module.clone();
         let mut core_clone = core.clone();
         system.spawn(async move || Self::start(&mut core_clone, &brew, module, class_id).await);
 
@@ -114,18 +157,10 @@ impl BrewEmulator {
     async fn load(core: &mut ArmCore, brew: &Brew, module: Vec<u8>, class_id: u32) -> Result<()> {
         brew.register(core)?;
         brew.load_removed().await;
-        let helpers = brew.helper_table(core)?;
-
-        let mut image = vec![0u8; 0x1000];
-        image[0xff8..0xffc].copy_from_slice(&HELPER_VERSION.to_le_bytes());
-        image[0xffc..].copy_from_slice(&helpers.to_le_bytes());
-        image.extend_from_slice(&module);
-        core.load(&image, MODULE_BASE - 0x1000, image.len())?;
         // A handset has its boot ROM at the bottom of memory, so a module that reads through a
         // null pointer or an unrelocated address gets a value instead of a fault, and writes
         // there do nothing. Several modules only work because of that.
         core.map(0, MODULE_BASE - 0x1000)?;
-        core.prepare_execution().await?;
 
         let shell = brew.new_object(core, Interface::Shell, 8)?;
         let display = create_display(core, brew)?;
@@ -134,20 +169,13 @@ impl BrewEmulator {
             state.shell = shell;
             state.display = display;
         }
-
+        let module = brew.load_module(core, &module).await?;
         let output = alloc(core, 4)?;
-        let status: u32 = core.run_function(MODULE_BASE, &[shell, helpers, output]).await?;
-        let module: u32 = read_generic(core, output)?;
-        if status != 0 || module == 0 {
-            return Err(WieError::FatalError(format!("The module did not load: error {status}")));
-        }
 
         // The module object's third method creates the applet.
         write_generic(core, output, 0u32)?;
         brew.state.lock().applet_slot = output;
-        let table: u32 = read_generic(core, module)?;
-        let create: u32 = read_generic(core, table + 8)?;
-        let status: u32 = core.run_function(create, &[module, shell, class_id, output]).await?;
+        let status = brew.module_create(core, module, class_id, output).await?;
         let applet: u32 = read_generic(core, output)?;
         if status != 0 || applet == 0 {
             return Err(WieError::FatalError(format!(

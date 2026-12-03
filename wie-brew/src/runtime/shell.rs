@@ -15,7 +15,7 @@ use crate::resource::{ResourceFile, TYPE_IMAGE};
 
 use super::{
     Brew, ECLASSNOTSUPPORT, EFAILED, Interface, SUCCESS, TIMER_ANIMATE, TIMER_CONNECT, TIMER_HOST, TIMER_IMAGE_READY, TIMER_SOUND_DONE, Timer,
-    add_ref, alloc, bitmap, display,
+    add_ref, alloc, bitmap, controls, display,
     file::normalize,
     free, image,
     memory::{read, read_string, write_wide},
@@ -92,8 +92,12 @@ fn class_interface(class: u32) -> Option<(Interface, u32)> {
         0x0100_1029 => (Interface::Transform, 16),
         0x0100_3000..=0x0100_3003 => (Interface::MenuCtl, 64),
         0x0100_3009 => (Interface::TextCtl, 64),
+        // Date and time controls: present, and inert.
+        0x0100_3004..=0x0100_3008 | 0x0100_300a | 0x0100_300b => (Interface::Dialog, 64),
         0x0100_100a => (Interface::Static, 64),
         0x0180_00fe => (Interface::Subscriber, 8),
+        // The carrier's companion to a socket; modules hand it the socket they opened.
+        0x0180_00fc => (Interface::CarrierSocket, 8),
         _ => return None,
     })
 }
@@ -139,8 +143,29 @@ async fn create_instance(core: &mut ArmCore, brew: &Brew, class: u32, output: u3
         }
         0x0100_4001..=0x0100_4006 => image::create(core, brew, &[])?,
         _ => match class_interface(class) {
-            Some((interface, size)) => brew.new_object(core, interface, size)?,
+            Some((interface, size)) => {
+                let object = brew.new_object(core, interface, size)?;
+                if matches!(interface, Interface::MenuCtl | Interface::TextCtl | Interface::Static) {
+                    controls::created(core, object, class)?;
+                }
+                object
+            }
             None => {
+                // A class an extension module of the package exports: load the module once and
+                // let it create the object.
+                let extension = brew.state.lock().extensions.iter().find(|x| x.0 == class).map(|x| x.1.clone());
+                if let Some(data) = extension {
+                    let loaded = brew.state.lock().loaded_extensions.get(&class).copied();
+                    let module = match loaded {
+                        Some(module) => module,
+                        None => {
+                            let module = brew.load_module(core, &data).await?;
+                            brew.state.lock().loaded_extensions.insert(class, module);
+                            module
+                        }
+                    };
+                    return brew.module_create(core, module, class, output).await;
+                }
                 tracing::warn!("IShell::CreateInstance: class {class:#x} is not supported");
                 write_generic(core, output, 0u32)?;
                 return Ok(ECLASSNOTSUPPORT);

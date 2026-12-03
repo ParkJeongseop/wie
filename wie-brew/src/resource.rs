@@ -15,6 +15,7 @@ pub const TYPE_IMAGE: u16 = 6;
 pub const TYPE_BINARY: u16 = 0x5000;
 
 /// The record of a module information file that describes an applet, and the string naming it.
+const MIF_EXPORTS: u16 = 1;
 const MIF_APPLET: u16 = 2;
 const MIF_NAME: u16 = 1000;
 
@@ -87,6 +88,16 @@ impl ResourceFile {
     pub fn applet_class(&self) -> Option<u32> {
         let record = self.get(TYPE_BINARY, MIF_APPLET)?;
         Some(u32::from_le_bytes(record.get(..4)?.try_into().ok()?))
+    }
+
+    /// The classes an extension's module information file exports.
+    pub fn exported_classes(&self) -> Vec<u32> {
+        let record = self.get(TYPE_BINARY, MIF_EXPORTS).unwrap_or_default();
+        record
+            .chunks_exact(8)
+            .map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]))
+            .filter(|x| *x != 0)
+            .collect()
     }
 
     pub fn applet_name(&self) -> Option<String> {
